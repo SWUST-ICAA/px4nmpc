@@ -2,10 +2,10 @@
 ![Group](https://img.shields.io/badge/Group-SWUST--ICAA-success)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
-`px4nmpc` is a simple ROS 2 NMPC controller for PX4 quadrotors.
-It uses CasADi + ACADOS to generate solver code offline, and runs as a pure C++ ROS 2 node at runtime.
+`px4nmpc` is a lightweight ROS 2 NMPC controller for PX4 quadrotors.
+It uses CasADi + ACADOS for offline solver generation and runs as a pure C++ ROS 2 node at runtime.
 
-The current implementation is designed for a standard Quad-X airframe with 4 motors, and has been verified in `PX4 SITL + gz_x500`.
+The current implementation targets a standard Quad-X airframe with 4 motors and has been verified in `PX4 SITL + gz_x500`.
 
 # Features
 
@@ -18,19 +18,62 @@ The current implementation is designed for a standard Quad-X airframe with 4 mot
 - Hover when no trajectory is available
 - Track reference trajectory from `px4_msgs::msg::TrajectorySetpoint`
 
-# Build
+# Install
 
-## 1. Clone into your ROS 2 workspace
+Install `acados` and its Python interface first.
+
+The example below follows the official `acados` installation workflow on Linux / WSL.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git cmake build-essential python3-pip python3-venv
+```
+
+Clone and build `acados`:
+
+```bash
+cd ~
+git clone https://github.com/acados/acados.git
+cd acados
+git submodule update --recursive --init
+
+mkdir -p build
+cd build
+cmake -DACADOS_WITH_QPOASES=ON ..
+make install -j4
+```
+
+Install CasADi and the Python interface:
+
+```bash
+python3 -m venv ~/acados_env
+source ~/acados_env/bin/activate
+pip install --upgrade pip
+pip install casadi
+pip install -e ~/acados/interfaces/acados_template
+```
+
+Export the required environment variables:
+
+```bash
+export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$HOME/acados/lib
+export ACADOS_SOURCE_DIR=$HOME/acados
+```
+
+You can add the two `export` lines above to your `.bashrc` or `.zshrc`.
+
+# Clone + Build
+
+## 1. Clone the repositories into your ROS 2 workspace
 
 ```bash
 mkdir -p ~/px4nmpc_ws/src
 cd ~/px4nmpc_ws/src
+git clone https://github.com/PX4/px4_msgs.git
 git clone https://github.com/SWUST-ICAA/px4nmpc.git
 ```
 
 ## 2. Generate ACADOS solver code
-
-Run inside the package directory:
 
 ```bash
 cd ~/px4nmpc_ws/src/px4nmpc
@@ -39,16 +82,17 @@ python3 scripts/generate_solver.py
 
 ## 3. Build the ROS 2 workspace
 
-Run in the workspace root:
+Build `px4_msgs` and `px4nmpc` in the same workspace:
 
 ```bash
 cd ~/px4nmpc_ws
-colcon build --packages-select px4nmpc --cmake-args -DCMAKE_BUILD_TYPE=Release
+colcon build --packages-select px4_msgs px4nmpc --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
 ## 4. Source the environment
 
 ```bash
+source ~/acados_env/bin/activate
 source ~/px4nmpc_ws/install/setup.bash
 ```
 
@@ -56,19 +100,20 @@ source ~/px4nmpc_ws/install/setup.bash
 
 ## 1. Start PX4 SITL
 
-First start the Micro XRCE-DDS agent:
+First, start the Micro XRCE-DDS agent:
 
 ```bash
 MicroXRCEAgent udp4 -p 8888
 ```
-And start the SITL
+
+Then start PX4 SITL:
 
 ```bash
 cd ~/YourPath/PX4-Autopilot
 make px4_sitl gz_x500
 ```
 
-Then wait for the QGC to connect.
+Wait until QGroundControl is connected.
 
 ## 2. Start the controller node
 
@@ -80,7 +125,7 @@ ros2 launch px4nmpc px4nmpc.launch.py
 
 ## 3. Flight process
 
-After launch:
+After the node is launched:
 
 1. The node switches the vehicle to `OFFBOARD`
 2. The node waits for manual arming
