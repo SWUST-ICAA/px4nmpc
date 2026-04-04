@@ -1,25 +1,30 @@
 px4nmpc_node:
   ros__parameters:
     controller:
-      rate_hz: 100
+      rate_hz: 400
       prediction_horizon_s: 1.0
       steps: 20
+    mission:
+      takeoff_height_m: 1.5
+      takeoff_position_tolerance_m: 0.15
+      takeoff_velocity_tolerance_m: 0.2
+      trajectory_timeout_s: 0.5
 
     vehicle:
-      mass_kg: 1.0
+      mass_kg: 2.0643076923076915
       gravity: 9.81
-      arm_length_m: 0.12
-      yaw_moment_coeff: 0.01
+      arm_length_m: 0.246073
+      yaw_moment_coeff: 0.016
       inertia:
-        xx: 0.01
-        yy: 0.01
-        zz: 0.02
+        xx: 0.02384669
+        yy: 0.02394962
+        zz: 0.04399995
 
     motors:
       min_throttle: 0.0
       max_throttle: 1.0
-      hover_throttle: 0.35
-      max_total_thrust_n: 40.0
+      hover_throttle: 0.50
+      max_total_thrust_n: 34.19432
 
     weights:
       position: [10.0, 10.0, 10.0]

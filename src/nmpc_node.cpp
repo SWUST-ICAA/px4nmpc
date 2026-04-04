@@ -1,7 +1,5 @@
 #include "px4nmpc/nmpc_node.hpp"
 
-#include <px4_msgs/msg/vehicle_command_ack.hpp>
-
 #include <cmath>
 #include <limits>
 #include <string>
@@ -24,6 +22,48 @@ double sanitize_nan(double value, double fallback = 0.0)
   return std::isfinite(value) ? value : fallback;
 }
 
+double yaw_from_quaternion_ned(const Eigen::Quaterniond & q_body_to_ned)
+{
+  const Eigen::Matrix3d rotation = q_body_to_ned.normalized().toRotationMatrix();
+  return std::atan2(rotation(1, 0), rotation(0, 0));
+}
+
+TrajectoryReference make_hover_reference_from_state(
+  const NmpcState & state,
+  double target_z_ned)
+{
+  TrajectoryReference reference;
+  reference.timestamp_us = state.timestamp_us;
+  reference.position_ned = state.position_ned;
+  reference.position_ned.z() = target_z_ned;
+  reference.velocity_ned.setZero();
+  reference.acceleration_ned.setZero();
+  reference.yaw = yaw_from_quaternion_ned(state.q_body_to_ned);
+  reference.yaw_rate = 0.0;
+  return reference;
+}
+
+const char * phase_name(px4nmpc::NmpcNode::FlightPhase phase)
+{
+  using FlightPhase = px4nmpc::NmpcNode::FlightPhase;
+  switch (phase) {
+    case FlightPhase::WAIT_FOR_ODOM:
+      return "WAIT_FOR_ODOM";
+    case FlightPhase::REQUEST_OFFBOARD:
+      return "REQUEST_OFFBOARD";
+    case FlightPhase::WAIT_FOR_MANUAL_ARM:
+      return "WAIT_FOR_MANUAL_ARM";
+    case FlightPhase::TAKEOFF:
+      return "TAKEOFF";
+    case FlightPhase::WAIT_FOR_TRAJECTORY:
+      return "WAIT_FOR_TRAJECTORY";
+    case FlightPhase::TRACK_TRAJECTORY:
+      return "TRACK_TRAJECTORY";
+    default:
+      return "UNKNOWN";
+  }
+}
+
 }  // namespace
 
 NmpcNode::NmpcNode()
@@ -36,6 +76,9 @@ NmpcNode::NmpcNode()
   odom_sub_ = create_subscription<px4_msgs::msg::VehicleOdometry>(
     "/fmu/out/vehicle_odometry", qos,
     std::bind(&NmpcNode::odometry_callback, this, std::placeholders::_1));
+  vehicle_status_sub_ = create_subscription<px4_msgs::msg::VehicleStatus>(
+    "/fmu/out/vehicle_status_v1", qos,
+    std::bind(&NmpcNode::vehicle_status_callback, this, std::placeholders::_1));
 
   ref_sub_ = create_subscription<px4_msgs::msg::TrajectorySetpoint>(
     "reference/trajectory_setpoint", 10,
@@ -47,6 +90,8 @@ NmpcNode::NmpcNode()
   thrust_pub_ = create_publisher<px4_msgs::msg::VehicleThrustSetpoint>(
     "/fmu/in/vehicle_thrust_setpoint", 10);
   command_pub_ = create_publisher<px4_msgs::msg::VehicleCommand>("/fmu/in/vehicle_command", 10);
+  planner_start_pub_ = create_publisher<std_msgs::msg::Bool>(
+    "planner/start", rclcpp::QoS(1).reliable().transient_local());
 
   const auto period = std::chrono::milliseconds(1000 / std::max(params_.rate_hz, 1));
   timer_ = create_wall_timer(period, std::bind(&NmpcNode::control_loop, this));
@@ -62,6 +107,13 @@ ControllerParams NmpcNode::load_parameters()
   params.prediction_horizon_s = declare_parameter<double>(
     "controller.prediction_horizon_s", params.prediction_horizon_s);
   params.steps = declare_parameter<int>("controller.steps", params.steps);
+  takeoff_height_m_ = declare_parameter<double>("mission.takeoff_height_m", takeoff_height_m_);
+  takeoff_position_tolerance_m_ = declare_parameter<double>(
+    "mission.takeoff_position_tolerance_m", takeoff_position_tolerance_m_);
+  takeoff_velocity_tolerance_m_ = declare_parameter<double>(
+    "mission.takeoff_velocity_tolerance_m", takeoff_velocity_tolerance_m_);
+  trajectory_timeout_s_ = declare_parameter<double>(
+    "mission.trajectory_timeout_s", trajectory_timeout_s_);
 
   params.mass_kg = declare_parameter<double>("vehicle.mass_kg", params.mass_kg);
   params.gravity = declare_parameter<double>("vehicle.gravity", params.gravity);
@@ -132,6 +184,11 @@ void NmpcNode::odometry_callback(const px4_msgs::msg::VehicleOdometry::SharedPtr
   latest_state_ = state;
 }
 
+void NmpcNode::vehicle_status_callback(const px4_msgs::msg::VehicleStatus::SharedPtr msg)
+{
+  latest_vehicle_status_ = *msg;
+}
+
 void NmpcNode::reference_callback(const px4_msgs::msg::TrajectorySetpoint::SharedPtr msg)
 {
   TrajectoryReference reference;
@@ -145,6 +202,86 @@ void NmpcNode::reference_callback(const px4_msgs::msg::TrajectorySetpoint::Share
   reference.yaw = sanitize_nan(msg->yaw, 0.0);
   reference.yaw_rate = sanitize_nan(msg->yawspeed, 0.0);
   latest_reference_ = reference;
+  last_reference_received_time_ = this->now();
+}
+
+bool NmpcNode::has_required_state() const
+{
+  return latest_state_.has_value() && latest_vehicle_status_.has_value();
+}
+
+bool NmpcNode::is_offboard_active() const
+{
+  return latest_vehicle_status_ &&
+         latest_vehicle_status_->nav_state ==
+         px4_msgs::msg::VehicleStatus::NAVIGATION_STATE_OFFBOARD;
+}
+
+bool NmpcNode::is_armed() const
+{
+  return latest_vehicle_status_ &&
+         latest_vehicle_status_->arming_state == px4_msgs::msg::VehicleStatus::ARMING_STATE_ARMED;
+}
+
+bool NmpcNode::has_fresh_trajectory() const
+{
+  if (!latest_reference_) {
+    return false;
+  }
+
+  if (trajectory_timeout_s_ <= 0.0) {
+    return true;
+  }
+
+  return (this->now() - last_reference_received_time_).seconds() <= trajectory_timeout_s_;
+}
+
+uint64_t NmpcNode::current_timestamp_us() const
+{
+  return latest_state_ ? latest_state_->timestamp_us : (this->now().nanoseconds() / 1000ULL);
+}
+
+void NmpcNode::set_phase(FlightPhase new_phase)
+{
+  if (phase_ == new_phase) {
+    return;
+  }
+
+  RCLCPP_INFO(
+    get_logger(), "Flight phase transition: %s -> %s",
+    phase_name(phase_), phase_name(new_phase));
+  phase_ = new_phase;
+
+  if (phase_ == FlightPhase::WAIT_FOR_TRAJECTORY) {
+    planner_start_sent_ = false;
+  }
+}
+
+void NmpcNode::initialize_takeoff_reference(const NmpcState & state)
+{
+  hover_reference_ = make_hover_reference_from_state(
+    state, state.position_ned.z() - takeoff_height_m_);
+}
+
+void NmpcNode::initialize_hover_reference(const NmpcState & state)
+{
+  hover_reference_ = make_hover_reference_from_state(state, state.position_ned.z());
+}
+
+void NmpcNode::publish_planner_start() const
+{
+  std_msgs::msg::Bool msg{};
+  msg.data = true;
+  planner_start_pub_->publish(msg);
+}
+
+void NmpcNode::publish_hover_command(
+  const NmpcState & state,
+  const TrajectoryReference & reference)
+{
+  const auto throttles = solver_.solve(state, reference);
+  publish_actuator_motors(state.timestamp_us, state.timestamp_us, throttles);
+  publish_vehicle_thrust_setpoint(state.timestamp_us, state.timestamp_us, throttles);
 }
 
 void NmpcNode::publish_offboard_control_mode(uint64_t timestamp_us) const
@@ -211,25 +348,99 @@ void NmpcNode::publish_vehicle_command(uint16_t command, float param1, float par
 
 void NmpcNode::control_loop()
 {
-  if (!latest_state_ || !latest_reference_) {
+  if (!has_required_state()) {
     return;
   }
 
   const auto & state = *latest_state_;
-  const auto & reference = *latest_reference_;
   publish_offboard_control_mode(state.timestamp_us);
 
-  if (offboard_setpoint_counter_ == 10U) {
-    publish_vehicle_command(px4_msgs::msg::VehicleCommand::VEHICLE_CMD_DO_SET_MODE, 1.0F, 6.0F);
-    publish_vehicle_command(px4_msgs::msg::VehicleCommand::VEHICLE_CMD_COMPONENT_ARM_DISARM, 1.0F);
+  if (is_offboard_active()) {
+    offboard_was_active_ = true;
+  }
+  if (offboard_was_active_ && !is_offboard_active()) {
+    RCLCPP_ERROR(get_logger(), "Vehicle left offboard mode, shutting down node");
+    rclcpp::shutdown();
+    return;
   }
 
-  const auto throttles = solver_.solve(state, reference);
-  publish_actuator_motors(state.timestamp_us, state.timestamp_us, throttles);
-  publish_vehicle_thrust_setpoint(state.timestamp_us, state.timestamp_us, throttles);
+  switch (phase_) {
+    case FlightPhase::WAIT_FOR_ODOM:
+      initialize_hover_reference(state);
+      set_phase(FlightPhase::REQUEST_OFFBOARD);
+      break;
 
-  if (offboard_setpoint_counter_ < 11U) {
-    ++offboard_setpoint_counter_;
+    case FlightPhase::REQUEST_OFFBOARD:
+      if (is_offboard_active()) {
+        set_phase(FlightPhase::WAIT_FOR_MANUAL_ARM);
+      } else if (
+        last_offboard_request_time_.nanoseconds() == 0 ||
+        (this->now() - last_offboard_request_time_).seconds() >= 1.0)
+      {
+        publish_vehicle_command(
+          px4_msgs::msg::VehicleCommand::VEHICLE_CMD_DO_SET_MODE, 1.0F, 6.0F);
+        last_offboard_request_time_ = this->now();
+      }
+      publish_actuator_motors(
+        state.timestamp_us, state.timestamp_us,
+        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+      publish_vehicle_thrust_setpoint(
+        state.timestamp_us, state.timestamp_us,
+        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+      break;
+
+    case FlightPhase::WAIT_FOR_MANUAL_ARM:
+      publish_actuator_motors(
+        state.timestamp_us, state.timestamp_us,
+        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+      publish_vehicle_thrust_setpoint(
+        state.timestamp_us, state.timestamp_us,
+        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+      if (is_armed()) {
+        initialize_takeoff_reference(state);
+        set_phase(FlightPhase::TAKEOFF);
+      }
+      break;
+
+    case FlightPhase::TAKEOFF:
+      {
+        publish_hover_command(state, hover_reference_);
+        const double position_error_m =
+          std::abs(state.position_ned.z() - hover_reference_.position_ned.z());
+        const double vertical_speed_m_s = std::abs(state.velocity_ned.z());
+        if (
+          position_error_m <= takeoff_position_tolerance_m_ &&
+          vertical_speed_m_s <= takeoff_velocity_tolerance_m_)
+        {
+          initialize_hover_reference(state);
+          set_phase(FlightPhase::WAIT_FOR_TRAJECTORY);
+        }
+        break;
+      }
+
+    case FlightPhase::WAIT_FOR_TRAJECTORY:
+      if (!planner_start_sent_) {
+        publish_planner_start();
+        planner_start_sent_ = true;
+      }
+      publish_hover_command(state, hover_reference_);
+      if (has_fresh_trajectory()) {
+        set_phase(FlightPhase::TRACK_TRAJECTORY);
+      }
+      break;
+
+    case FlightPhase::TRACK_TRAJECTORY:
+      if (!has_fresh_trajectory()) {
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 2000,
+          "Trajectory timed out, returning to hover and waiting for planner");
+        initialize_hover_reference(state);
+        set_phase(FlightPhase::WAIT_FOR_TRAJECTORY);
+        publish_hover_command(state, hover_reference_);
+      } else {
+        publish_hover_command(state, *latest_reference_);
+      }
+      break;
   }
 }
 

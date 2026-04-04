@@ -9,6 +9,7 @@ find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(px4_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(std_msgs REQUIRED)
 if(DEFINED ENV{ACADOS_SOURCE_DIR} AND EXISTS "$ENV{ACADOS_SOURCE_DIR}/cmake/acadosConfig.cmake")
   list(APPEND CMAKE_PREFIX_PATH "$ENV{ACADOS_SOURCE_DIR}")
 endif()
@@ -62,6 +63,7 @@ target_include_directories(px4nmpc_node PUBLIC
 ament_target_dependencies(px4nmpc_node
   px4_msgs
   rclcpp
+  std_msgs
 )
 
 target_link_libraries(px4nmpc_node
