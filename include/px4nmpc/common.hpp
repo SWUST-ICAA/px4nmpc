@@ -34,8 +34,6 @@ struct ControllerParams
   double max_total_thrust_n{40.0};
   double thrust_to_throttle_exponent{1.0};
 
-  std::array<double, 3> max_body_rate_rad_s{{6.0, 6.0, 3.0}};
-
   std::array<double, 3> weight_position{{10.0, 10.0, 10.0}};
   std::array<double, 3> weight_velocity{{4.0, 4.0, 4.0}};
   std::array<double, 4> weight_attitude{{3.0, 3.0, 3.0, 1.0}};

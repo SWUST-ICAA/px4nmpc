@@ -22,6 +22,7 @@ px4nmpc_node:
 
     motors:
       max_total_thrust_n: 34.19432
+      # Final mapping: throttle = (motor_thrust / max_motor_thrust)^thrust_to_throttle_exponent
       thrust_to_throttle_exponent: 0.5
 
     weights:
@@ -31,6 +32,3 @@ px4nmpc_node:
       body_rate: [0.2, 0.2, 0.1]
       input: [0.05, 0.05, 0.05, 0.05]
       terminal_position: [15.0, 15.0, 15.0]
-
-    limits:
-      max_body_rate_rad_s: [6.0, 6.0, 3.0]

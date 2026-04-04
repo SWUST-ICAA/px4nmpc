@@ -129,14 +129,6 @@ ControllerParams NmpcNode::load_parameters()
   params.thrust_to_throttle_exponent = declare_parameter<double>(
     "motors.thrust_to_throttle_exponent", params.thrust_to_throttle_exponent);
 
-  const auto max_body_rate =
-    declare_parameter<std::vector<double>>(
-    "limits.max_body_rate_rad_s",
-    {params.max_body_rate_rad_s[0], params.max_body_rate_rad_s[1], params.max_body_rate_rad_s[2]});
-  for (size_t i = 0; i < std::min<size_t>(3, max_body_rate.size()); ++i) {
-    params.max_body_rate_rad_s[i] = max_body_rate[i];
-  }
-
   auto load_vec3 = [this](const std::string & name, std::array<double, 3> & target) {
       const auto values = declare_parameter<std::vector<double>>(
         name, {target[0], target[1], target[2]});

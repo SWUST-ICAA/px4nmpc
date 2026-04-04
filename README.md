@@ -80,6 +80,12 @@ cd ~/px4nmpc_ws/src/px4nmpc
 python3 scripts/generate_solver.py
 ```
 
+Important:
+
+- Re-run `python3 scripts/generate_solver.py` whenever you change parameters that are used in `scripts/quad_x_model.py`
+- This mainly includes `controller.steps`, `controller.prediction_horizon_s`, `vehicle.mass_kg`, `vehicle.gravity`, `vehicle.arm_length_m`, `vehicle.inertia.*`, `vehicle.yaw_moment_coeff`, `motors.max_total_thrust_n`, and any other model, constraint, or solver-setting parameters used in the Python model file
+- Runtime-only parameters such as `controller.rate_hz`, `mission.*`, and `motors.thrust_to_throttle_exponent` do not require ACADOS C code regeneration
+
 ## 3. Build the ROS 2 workspace
 
 Build `px4_msgs` and `px4nmpc` in the same workspace:
@@ -128,7 +134,7 @@ ros2 launch px4nmpc px4nmpc.launch.py
 After the node is launched:
 
 1. The node switches the vehicle to `OFFBOARD`
-2. The node waits for manual arming
+2. The node waits for `manual arming`
 3. After arming, the vehicle takes off to the configured height
 4. The node publishes a planner start signal
 5. If trajectory data is received, the vehicle starts tracking
@@ -162,7 +168,6 @@ Important groups:
 - `vehicle`: mass, inertia, arm length, yaw moment coefficient
 - `motors`: maximum thrust and thrust-to-throttle mapping
 - `weights`: NMPC cost weights
-- `limits`: body rate limits
 
 # Notes
 
