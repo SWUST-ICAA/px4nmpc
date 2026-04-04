@@ -88,12 +88,7 @@ void NmpcSolver::set_stage_references(
 void NmpcSolver::set_initial_guess(const NmpcState & state)
 {
   const auto x0 = make_state_vector(state);
-  const std::array<double, kInputDim> hover{
-    params_.hover_throttle,
-    params_.hover_throttle,
-    params_.hover_throttle,
-    params_.hover_throttle
-  };
+  const auto hover = hover_motor_thrusts();
 
   for (int stage = 0; stage < params_.steps; ++stage) {
     ocp_nlp_out_set(
@@ -105,13 +100,18 @@ void NmpcSolver::set_initial_guess(const NmpcState & state)
     nlp_config_, nlp_dims_, nlp_out_, nlp_in_, params_.steps, "x", const_cast<double *>(x0.data()));
 }
 
+std::array<double, kInputDim> NmpcSolver::hover_motor_thrusts() const
+{
+  const double hover_force_n = hover_motor_thrust_n(params_);
+  return {hover_force_n, hover_force_n, hover_force_n, hover_force_n};
+}
+
 std::array<double, kInputDim> NmpcSolver::solve(
   const NmpcState & state,
   const TrajectoryReference & reference)
 {
   if (!initialize()) {
-    return {params_.hover_throttle, params_.hover_throttle, params_.hover_throttle,
-      params_.hover_throttle};
+    return hover_motor_thrusts();
   }
 
   const auto x0 = make_state_vector(state);
@@ -125,13 +125,12 @@ std::array<double, kInputDim> NmpcSolver::solve(
 
   const int status = quad_x_nmpc_acados_solve(capsule_);
   if (status != 0) {
-    return {params_.hover_throttle, params_.hover_throttle, params_.hover_throttle,
-      params_.hover_throttle};
+    return hover_motor_thrusts();
   }
 
   std::array<double, kInputDim> u{};
   ocp_nlp_out_get(nlp_config_, nlp_dims_, nlp_out_, 0, "u", u.data());
-  return clamp_throttles(u, params_);
+  return clamp_motor_thrusts(u, params_);
 }
 
 }  // namespace px4nmpc

@@ -31,10 +31,8 @@ struct ControllerParams
   double inertia_zz{0.02};
   double yaw_moment_coeff{0.01};
 
-  double min_throttle{0.0};
-  double max_throttle{1.0};
-  double hover_throttle{0.35};
   double max_total_thrust_n{40.0};
+  double thrust_to_throttle_exponent{1.0};
 
   std::array<double, 3> max_body_rate_rad_s{{6.0, 6.0, 3.0}};
 
@@ -76,49 +74,77 @@ inline double clamp_scalar(double value, double lower, double upper)
   return std::min(std::max(value, lower), upper);
 }
 
-inline std::array<double, kInputDim> clamp_throttles(
-  const std::array<double, kInputDim> & u,
-  const ControllerParams & params)
-{
-  std::array<double, kInputDim> clamped{};
-  for (int i = 0; i < kInputDim; ++i) {
-    clamped[i] = clamp_scalar(u[i], params.min_throttle, params.max_throttle);
-  }
-  return clamped;
-}
-
 inline double per_motor_max_thrust_n(const ControllerParams & params)
 {
   return params.max_total_thrust_n / static_cast<double>(kInputDim);
 }
 
-inline Wrench quad_x_wrench_from_normalized_throttle(
-  const std::array<double, kInputDim> & u,
+inline std::array<double, kInputDim> clamp_motor_thrusts(
+  const std::array<double, kInputDim> & motor_thrusts_n,
   const ControllerParams & params)
 {
-  const auto u_sat = clamp_throttles(u, params);
-  const double f_max = per_motor_max_thrust_n(params);
-  std::array<double, kInputDim> f{};
+  std::array<double, kInputDim> clamped{};
+  const double max_motor_thrust_n = per_motor_max_thrust_n(params);
   for (int i = 0; i < kInputDim; ++i) {
-    f[i] = u_sat[i] * f_max;
+    clamped[i] = clamp_scalar(motor_thrusts_n[i], 0.0, max_motor_thrust_n);
   }
+  return clamped;
+}
+
+inline double hover_motor_thrust_n(const ControllerParams & params)
+{
+  return params.mass_kg * params.gravity / static_cast<double>(kInputDim);
+}
+
+inline std::array<double, kInputDim> motor_thrusts_to_throttles(
+  const std::array<double, kInputDim> & motor_thrusts_n,
+  const ControllerParams & params)
+{
+  const auto thrusts_sat = clamp_motor_thrusts(motor_thrusts_n, params);
+  const double max_motor_thrust_n = per_motor_max_thrust_n(params);
+  std::array<double, kInputDim> throttles{};
+  if (max_motor_thrust_n <= 1e-9) {
+    return throttles;
+  }
+
+  for (int i = 0; i < kInputDim; ++i) {
+    const double force_ratio = clamp_scalar(thrusts_sat[i] / max_motor_thrust_n, 0.0, 1.0);
+    throttles[i] =
+      clamp_scalar(std::pow(force_ratio, params.thrust_to_throttle_exponent), 0.0, 1.0);
+  }
+  return throttles;
+}
+
+inline Wrench quad_x_wrench_from_motor_thrusts(
+  const std::array<double, kInputDim> & motor_thrusts_n,
+  const ControllerParams & params)
+{
+  const auto f = clamp_motor_thrusts(motor_thrusts_n, params);
 
   const double arm_xy = params.arm_length_m / std::sqrt(2.0);
   Wrench wrench{};
   wrench.total_thrust_n = f[0] + f[1] + f[2] + f[3];
-  wrench.body_torque_nm.x() = arm_xy * (f[0] - f[1] - f[2] + f[3]);
-  wrench.body_torque_nm.y() = arm_xy * (-f[0] - f[1] + f[2] + f[3]);
-  wrench.body_torque_nm.z() = params.yaw_moment_coeff * (f[0] - f[1] + f[2] - f[3]);
+  // x500 / PX4 Quad-X direct actuator order:
+  // 0 front-right (CCW), 1 back-left (CCW), 2 front-left (CW), 3 back-right (CW)
+  wrench.body_torque_nm.x() = arm_xy * (-f[0] + f[1] + f[2] - f[3]);
+  wrench.body_torque_nm.y() = arm_xy * (f[0] - f[1] + f[2] - f[3]);
+  wrench.body_torque_nm.z() = params.yaw_moment_coeff * (f[0] + f[1] - f[2] - f[3]);
   return wrench;
 }
 
-inline double collective_thrust_normalized(const std::array<double, kInputDim> & u)
+inline double collective_thrust_normalized_from_motor_thrusts(
+  const std::array<double, kInputDim> & motor_thrusts_n,
+  const ControllerParams & params)
 {
+  const auto thrusts_sat = clamp_motor_thrusts(motor_thrusts_n, params);
   double sum = 0.0;
-  for (double value : u) {
+  for (double value : thrusts_sat) {
     sum += value;
   }
-  return clamp_scalar(sum / static_cast<double>(kInputDim), 0.0, 1.0);
+  if (params.max_total_thrust_n <= 1e-9) {
+    return 0.0;
+  }
+  return clamp_scalar(sum / params.max_total_thrust_n, 0.0, 1.0);
 }
 
 inline Eigen::Quaterniond quaternion_from_yaw_accel_ned(
@@ -187,10 +213,11 @@ inline std::array<double, kStageCostDim> make_stage_reference(
   const auto x_ref = make_reference_state_vector(reference, params, current_q_body_to_ned);
   std::array<double, kStageCostDim> yref{};
   std::copy(x_ref.begin(), x_ref.end(), yref.begin());
-  yref[kStateDim + 0] = params.hover_throttle;
-  yref[kStateDim + 1] = params.hover_throttle;
-  yref[kStateDim + 2] = params.hover_throttle;
-  yref[kStateDim + 3] = params.hover_throttle;
+  const double hover_force_n = hover_motor_thrust_n(params);
+  yref[kStateDim + 0] = hover_force_n;
+  yref[kStateDim + 1] = hover_force_n;
+  yref[kStateDim + 2] = hover_force_n;
+  yref[kStateDim + 3] = hover_force_n;
   return yref;
 }
 

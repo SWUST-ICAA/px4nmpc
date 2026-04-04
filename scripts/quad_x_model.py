@@ -38,8 +38,6 @@ def export_quad_x_ocp(config_path: Path) -> AcadosOcp:
     vehicle = config["vehicle"]
     motors = config["motors"]
     weights = config["weights"]
-    limits = config["limits"]
-
     model = AcadosModel()
     model.name = "quad_x_nmpc"
 
@@ -85,13 +83,15 @@ def export_quad_x_ocp(config_path: Path) -> AcadosOcp:
     q = ca.vertcat(qw, qx, qy, qz)
     rotation = quaternion_to_rotation(q)
 
-    motor_forces = max_motor_thrust_n * u
+    motor_forces = u
     total_thrust = ca.sum1(motor_forces)
     thrust_body = ca.vertcat(0.0, 0.0, -total_thrust)
+    # Match the PX4 x500 Quad-X direct actuator order used at runtime:
+    # 0 front-right (CCW), 1 back-left (CCW), 2 front-left (CW), 3 back-right (CW)
     torque_body = ca.vertcat(
-        arm_xy * (motor_forces[0] - motor_forces[1] - motor_forces[2] + motor_forces[3]),
-        arm_xy * (-motor_forces[0] - motor_forces[1] + motor_forces[2] + motor_forces[3]),
-        yaw_moment_coeff * (motor_forces[0] - motor_forces[1] + motor_forces[2] - motor_forces[3]),
+        arm_xy * (-motor_forces[0] + motor_forces[1] + motor_forces[2] - motor_forces[3]),
+        arm_xy * (motor_forces[0] - motor_forces[1] + motor_forces[2] - motor_forces[3]),
+        yaw_moment_coeff * (motor_forces[0] + motor_forces[1] - motor_forces[2] - motor_forces[3]),
     )
 
     accel_world = ca.vertcat(0.0, 0.0, gravity) + rotation @ (thrust_body / mass)
@@ -137,19 +137,10 @@ def export_quad_x_ocp(config_path: Path) -> AcadosOcp:
     ocp.cost.W_0 = np.diag(np.array(stage_weights, dtype=float))
     ocp.cost.W_e = np.diag(np.array(terminal_weights, dtype=float))
 
-    ocp.constraints.lbu = np.array([float(motors["min_throttle"])] * 4)
-    ocp.constraints.ubu = np.array([float(motors["max_throttle"])] * 4)
+    ocp.constraints.lbu = np.array([0.0] * 4)
+    ocp.constraints.ubu = np.array([max_motor_thrust_n] * 4)
     ocp.constraints.idxbu = np.array([0, 1, 2, 3])
     ocp.constraints.x0 = np.zeros((13,))
-
-    max_body_rate = limits["max_body_rate_rad_s"]
-    ocp.constraints.lbx = np.array(
-        [-float(max_body_rate[0]), -float(max_body_rate[1]), -float(max_body_rate[2])]
-    )
-    ocp.constraints.ubx = np.array(
-        [float(max_body_rate[0]), float(max_body_rate[1]), float(max_body_rate[2])]
-    )
-    ocp.constraints.idxbx = np.array([10, 11, 12])
 
     ocp.solver_options.qp_solver = "FULL_CONDENSING_QPOASES"
     ocp.solver_options.hessian_approx = "GAUSS_NEWTON"

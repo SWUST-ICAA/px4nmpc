@@ -27,6 +27,7 @@ private:
   void set_stage_references(const NmpcState & state, const TrajectoryReference & reference);
   void set_stage_weights();
   void set_initial_guess(const NmpcState & state);
+  std::array<double, kInputDim> hover_motor_thrusts() const;
 
   ControllerParams params_;
   quad_x_nmpc_solver_capsule * capsule_{nullptr};

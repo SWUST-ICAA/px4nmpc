@@ -124,11 +124,10 @@ ControllerParams NmpcNode::load_parameters()
   params.yaw_moment_coeff = declare_parameter<double>(
     "vehicle.yaw_moment_coeff", params.yaw_moment_coeff);
 
-  params.min_throttle = declare_parameter<double>("motors.min_throttle", params.min_throttle);
-  params.max_throttle = declare_parameter<double>("motors.max_throttle", params.max_throttle);
-  params.hover_throttle = declare_parameter<double>("motors.hover_throttle", params.hover_throttle);
   params.max_total_thrust_n = declare_parameter<double>(
     "motors.max_total_thrust_n", params.max_total_thrust_n);
+  params.thrust_to_throttle_exponent = declare_parameter<double>(
+    "motors.thrust_to_throttle_exponent", params.thrust_to_throttle_exponent);
 
   const auto max_body_rate =
     declare_parameter<std::vector<double>>(
@@ -279,9 +278,9 @@ void NmpcNode::publish_hover_command(
   const NmpcState & state,
   const TrajectoryReference & reference)
 {
-  const auto throttles = solver_.solve(state, reference);
-  publish_actuator_motors(state.timestamp_us, state.timestamp_us, throttles);
-  publish_vehicle_thrust_setpoint(state.timestamp_us, state.timestamp_us, throttles);
+  const auto motor_thrusts_n = solver_.solve(state, reference);
+  publish_actuator_motors(state.timestamp_us, state.timestamp_us, motor_thrusts_n);
+  publish_vehicle_thrust_setpoint(state.timestamp_us, state.timestamp_us, motor_thrusts_n);
 }
 
 void NmpcNode::publish_offboard_control_mode(uint64_t timestamp_us) const
@@ -301,12 +300,13 @@ void NmpcNode::publish_offboard_control_mode(uint64_t timestamp_us) const
 void NmpcNode::publish_actuator_motors(
   uint64_t timestamp_us,
   uint64_t timestamp_sample_us,
-  const std::array<double, kInputDim> & throttles) const
+  const std::array<double, kInputDim> & motor_thrusts_n) const
 {
   px4_msgs::msg::ActuatorMotors msg{};
   msg.timestamp = timestamp_us;
   msg.timestamp_sample = timestamp_sample_us;
   msg.reversible_flags = 0U;
+  const auto throttles = motor_thrusts_to_throttles(motor_thrusts_n, params_);
   for (float & value : msg.control) {
     value = std::numeric_limits<float>::quiet_NaN();
   }
@@ -319,14 +319,15 @@ void NmpcNode::publish_actuator_motors(
 void NmpcNode::publish_vehicle_thrust_setpoint(
   uint64_t timestamp_us,
   uint64_t timestamp_sample_us,
-  const std::array<double, kInputDim> & throttles) const
+  const std::array<double, kInputDim> & motor_thrusts_n) const
 {
   px4_msgs::msg::VehicleThrustSetpoint msg{};
   msg.timestamp = timestamp_us;
   msg.timestamp_sample = timestamp_sample_us;
   msg.xyz[0] = 0.0F;
   msg.xyz[1] = 0.0F;
-  msg.xyz[2] = static_cast<float>(-collective_thrust_normalized(throttles));
+  msg.xyz[2] = static_cast<float>(
+    -collective_thrust_normalized_from_motor_thrusts(motor_thrusts_n, params_));
   thrust_pub_->publish(msg);
 }
 
@@ -382,20 +383,16 @@ void NmpcNode::control_loop()
         last_offboard_request_time_ = this->now();
       }
       publish_actuator_motors(
-        state.timestamp_us, state.timestamp_us,
-        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+        state.timestamp_us, state.timestamp_us, {0.0, 0.0, 0.0, 0.0});
       publish_vehicle_thrust_setpoint(
-        state.timestamp_us, state.timestamp_us,
-        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+        state.timestamp_us, state.timestamp_us, {0.0, 0.0, 0.0, 0.0});
       break;
 
     case FlightPhase::WAIT_FOR_MANUAL_ARM:
       publish_actuator_motors(
-        state.timestamp_us, state.timestamp_us,
-        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+        state.timestamp_us, state.timestamp_us, {0.0, 0.0, 0.0, 0.0});
       publish_vehicle_thrust_setpoint(
-        state.timestamp_us, state.timestamp_us,
-        {params_.min_throttle, params_.min_throttle, params_.min_throttle, params_.min_throttle});
+        state.timestamp_us, state.timestamp_us, {0.0, 0.0, 0.0, 0.0});
       if (is_armed()) {
         initialize_takeoff_reference(state);
         set_phase(FlightPhase::TAKEOFF);

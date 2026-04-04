@@ -645,10 +645,10 @@ void quad_x_nmpc_acados_setup_nlp_in(quad_x_nmpc_solver_capsule* capsule, const 
     double* lubu = calloc(2*NBU, sizeof(double));
     double* lbu = lubu;
     double* ubu = lubu + NBU;
-    ubu[0] = 1;
-    ubu[1] = 1;
-    ubu[2] = 1;
-    ubu[3] = 1;
+    ubu[0] = 8.54858;
+    ubu[1] = 8.54858;
+    ubu[2] = 8.54858;
+    ubu[3] = 8.54858;
 
     for (int i = 0; i < N; i++)
     {
@@ -666,29 +666,6 @@ void quad_x_nmpc_acados_setup_nlp_in(quad_x_nmpc_solver_capsule* capsule, const 
 
     /* Path constraints */
 
-    // x
-    int* idxbx = malloc(NBX * sizeof(int));
-    idxbx[0] = 10;
-    idxbx[1] = 11;
-    idxbx[2] = 12;
-    double* lubx = calloc(2*NBX, sizeof(double));
-    double* lbx = lubx;
-    double* ubx = lubx + NBX;
-    lbx[0] = -6;
-    ubx[0] = 6;
-    lbx[1] = -6;
-    ubx[1] = 6;
-    lbx[2] = -3;
-    ubx[2] = 3;
-
-    for (int i = 1; i < N; i++)
-    {
-        ocp_nlp_constraints_model_set(nlp_config, nlp_dims, nlp_in, nlp_out, i, "idxbx", idxbx);
-        ocp_nlp_constraints_model_set(nlp_config, nlp_dims, nlp_in, nlp_out, i, "lbx", lbx);
-        ocp_nlp_constraints_model_set(nlp_config, nlp_dims, nlp_in, nlp_out, i, "ubx", ubx);
-    }
-    free(idxbx);
-    free(lubx);
 
 
 

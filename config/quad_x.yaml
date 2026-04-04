@@ -21,10 +21,8 @@ px4nmpc_node:
         zz: 0.04399995
 
     motors:
-      min_throttle: 0.0
-      max_throttle: 1.0
-      hover_throttle: 0.50
       max_total_thrust_n: 34.19432
+      thrust_to_throttle_exponent: 0.5
 
     weights:
       position: [10.0, 10.0, 10.0]

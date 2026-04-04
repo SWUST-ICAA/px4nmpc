@@ -99,10 +99,23 @@ install(PROGRAMS
 
 if(BUILD_TESTING)
   find_package(ament_cmake_flake8 REQUIRED)
+  find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_lint_cmake REQUIRED)
   find_package(ament_cmake_uncrustify REQUIRED)
   set(ament_cmake_copyright_FOUND TRUE)
   set(ament_cmake_cpplint_FOUND TRUE)
+
+  ament_add_gtest(test_common
+    test/test_common.cpp
+  )
+  if(TARGET test_common)
+    target_include_directories(test_common PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    target_link_libraries(test_common
+      Eigen3::Eigen
+    )
+  endif()
 
   ament_flake8(
     launch

@@ -41,7 +41,7 @@
 #define QUAD_X_NMPC_NU     4
 #define QUAD_X_NMPC_NP     0
 #define QUAD_X_NMPC_NP_GLOBAL     0
-#define QUAD_X_NMPC_NBX    3
+#define QUAD_X_NMPC_NBX    0
 #define QUAD_X_NMPC_NBX0   13
 #define QUAD_X_NMPC_NBU    4
 #define QUAD_X_NMPC_NSBX   0

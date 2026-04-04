@@ -54,11 +54,11 @@ private:
   void publish_actuator_motors(
     uint64_t timestamp_us,
     uint64_t timestamp_sample_us,
-    const std::array<double, kInputDim> & throttles) const;
+    const std::array<double, kInputDim> & motor_thrusts_n) const;
   void publish_vehicle_thrust_setpoint(
     uint64_t timestamp_us,
     uint64_t timestamp_sample_us,
-    const std::array<double, kInputDim> & throttles) const;
+    const std::array<double, kInputDim> & motor_thrusts_n) const;
   void publish_vehicle_command(uint16_t command, float param1 = 0.0F, float param2 = 0.0F);
 
   ControllerParams params_;
