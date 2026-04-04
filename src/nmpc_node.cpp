@@ -126,8 +126,8 @@ ControllerParams NmpcNode::load_parameters()
 
   params.max_total_thrust_n = declare_parameter<double>(
     "motors.max_total_thrust_n", params.max_total_thrust_n);
-  params.thrust_to_throttle_exponent = declare_parameter<double>(
-    "motors.thrust_to_throttle_exponent", params.thrust_to_throttle_exponent);
+  params.thrust_model_factor = declare_parameter<double>(
+    "motors.thrust_model_factor", params.thrust_model_factor);
 
   auto load_vec3 = [this](const std::string & name, std::array<double, 3> & target) {
       const auto values = declare_parameter<std::vector<double>>(

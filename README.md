@@ -84,7 +84,7 @@ Important:
 
 - Re-run `python3 scripts/generate_solver.py` whenever you change parameters that are used in `scripts/quad_x_model.py`
 - This mainly includes `controller.steps`, `controller.prediction_horizon_s`, `vehicle.mass_kg`, `vehicle.gravity`, `vehicle.arm_length_m`, `vehicle.inertia.*`, `vehicle.yaw_moment_coeff`, `motors.max_total_thrust_n`, and any other model, constraint, or solver-setting parameters used in the Python model file
-- Runtime-only parameters such as `controller.rate_hz`, `mission.*`, and `motors.thrust_to_throttle_exponent` do not require ACADOS C code regeneration
+- Runtime-only parameters such as `controller.rate_hz`, `mission.*`, and `motors.thrust_model_factor` do not require ACADOS C code regeneration
 
 ## 3. Build the ROS 2 workspace
 

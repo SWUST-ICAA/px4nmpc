@@ -1,7 +1,7 @@
 px4nmpc_node:
   ros__parameters:
     controller:
-      rate_hz: 400
+      rate_hz: 800
       prediction_horizon_s: 1.0
       steps: 20
     mission:
@@ -22,8 +22,8 @@ px4nmpc_node:
 
     motors:
       max_total_thrust_n: 34.19432
-      # Final mapping: throttle = (motor_thrust / max_motor_thrust)^thrust_to_throttle_exponent
-      thrust_to_throttle_exponent: 0.5
+      # PX4 THR_MDL_FAC-style mapping from normalized thrust to motor signal
+      thrust_model_factor: 1.0
 
     weights:
       position: [10.0, 10.0, 10.0]

@@ -32,7 +32,7 @@ struct ControllerParams
   double yaw_moment_coeff{0.01};
 
   double max_total_thrust_n{40.0};
-  double thrust_to_throttle_exponent{1.0};
+  double thrust_model_factor{1.0};
 
   std::array<double, 3> weight_position{{10.0, 10.0, 10.0}};
   std::array<double, 3> weight_velocity{{4.0, 4.0, 4.0}};
@@ -100,15 +100,27 @@ inline std::array<double, kInputDim> motor_thrusts_to_throttles(
 {
   const auto thrusts_sat = clamp_motor_thrusts(motor_thrusts_n, params);
   const double max_motor_thrust_n = per_motor_max_thrust_n(params);
+  const double thrust_model_factor = clamp_scalar(params.thrust_model_factor, 0.0, 1.0);
   std::array<double, kInputDim> throttles{};
   if (max_motor_thrust_n <= 1e-9) {
     return throttles;
   }
 
   for (int i = 0; i < kInputDim; ++i) {
-    const double force_ratio = clamp_scalar(thrusts_sat[i] / max_motor_thrust_n, 0.0, 1.0);
-    throttles[i] =
-      clamp_scalar(std::pow(force_ratio, params.thrust_to_throttle_exponent), 0.0, 1.0);
+    const double rel_thrust = clamp_scalar(thrusts_sat[i] / max_motor_thrust_n, 0.0, 1.0);
+
+    if (thrust_model_factor <= 1e-9) {
+      throttles[i] = rel_thrust;
+
+    } else {
+      // Match PX4 THR_MDL_FAC inversion:
+      // rel_thrust = factor * rel_signal^2 + (1 - factor) * rel_signal
+      const double a = thrust_model_factor;
+      const double b = 1.0 - thrust_model_factor;
+      const double tmp1 = b / (2.0 * a);
+      const double tmp2 = (b * b) / (4.0 * a * a);
+      throttles[i] = clamp_scalar(-tmp1 + std::sqrt(tmp2 + rel_thrust / a), 0.0, 1.0);
+    }
   }
   return throttles;
 }
