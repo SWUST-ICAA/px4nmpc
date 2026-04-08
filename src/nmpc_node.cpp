@@ -22,25 +22,50 @@ double sanitize_nan(double value, double fallback = 0.0)
   return std::isfinite(value) ? value : fallback;
 }
 
-double yaw_from_quaternion_ned(const Eigen::Quaterniond & q_body_to_ned)
+uint64_t duration_to_us(const builtin_interfaces::msg::Duration & duration)
 {
-  const Eigen::Matrix3d rotation = q_body_to_ned.normalized().toRotationMatrix();
-  return std::atan2(rotation(1, 0), rotation(0, 0));
+  const int64_t total_ns =
+    static_cast<int64_t>(duration.sec) * 1000000000LL + static_cast<int64_t>(duration.nanosec);
+  return total_ns <= 0 ? 0ULL : static_cast<uint64_t>(total_ns / 1000LL);
 }
 
-TrajectoryReference make_hover_reference_from_state(
-  const NmpcState & state,
-  double target_z_ned)
+uint64_t stamp_to_us(const builtin_interfaces::msg::Time & stamp)
 {
-  TrajectoryReference reference;
+  const int64_t total_ns =
+    static_cast<int64_t>(stamp.sec) * 1000000000LL + static_cast<int64_t>(stamp.nanosec);
+  return total_ns <= 0 ? 0ULL : static_cast<uint64_t>(total_ns / 1000LL);
+}
+
+TrajectoryReferencePoint make_hover_reference_from_state(
+  const NmpcState & state,
+  double target_z_ned,
+  const ControllerParams & params)
+{
+  TrajectoryReferencePoint reference;
   reference.timestamp_us = state.timestamp_us;
   reference.position_ned = state.position_ned;
   reference.position_ned.z() = target_z_ned;
   reference.velocity_ned.setZero();
   reference.acceleration_ned.setZero();
-  reference.yaw = yaw_from_quaternion_ned(state.q_body_to_ned);
-  reference.yaw_rate = 0.0;
+  reference.q_body_to_ned = state.q_body_to_ned;
+  reference.body_rates_frd.setZero();
+  reference.u_ref.fill(hover_motor_thrust_n(params));
   return reference;
+}
+
+TrajectoryReferenceHorizon make_constant_reference_horizon(
+  const TrajectoryReferencePoint & reference_point,
+  const ControllerParams & params)
+{
+  TrajectoryReferenceHorizon horizon;
+  horizon.timestamp_us = reference_point.timestamp_us;
+  horizon.dt = params.prediction_horizon_s / static_cast<double>(params.steps);
+  horizon.points.resize(static_cast<size_t>(params.steps + 1), reference_point);
+  for (size_t i = 0; i < horizon.points.size(); ++i) {
+    horizon.points[i].timestamp_us =
+      reference_point.timestamp_us + static_cast<uint64_t>(std::llround(i * horizon.dt * 1.0e6));
+  }
+  return horizon;
 }
 
 const char * phase_name(px4nmpc::NmpcNode::FlightPhase phase)
@@ -80,8 +105,8 @@ NmpcNode::NmpcNode()
     "/fmu/out/vehicle_status_v1", qos,
     std::bind(&NmpcNode::vehicle_status_callback, this, std::placeholders::_1));
 
-  ref_sub_ = create_subscription<px4_msgs::msg::TrajectorySetpoint>(
-    "reference/trajectory_setpoint", 10,
+  ref_sub_ = create_subscription<px4nmpc::msg::ReferenceTrajectory>(
+    "reference/trajectory", 10,
     std::bind(&NmpcNode::reference_callback, this, std::placeholders::_1));
 
   offboard_mode_pub_ = create_publisher<px4_msgs::msg::OffboardControlMode>(
@@ -180,19 +205,48 @@ void NmpcNode::vehicle_status_callback(const px4_msgs::msg::VehicleStatus::Share
   latest_vehicle_status_ = *msg;
 }
 
-void NmpcNode::reference_callback(const px4_msgs::msg::TrajectorySetpoint::SharedPtr msg)
+void NmpcNode::reference_callback(const px4nmpc::msg::ReferenceTrajectory::SharedPtr msg)
 {
-  TrajectoryReference reference;
-  reference.timestamp_us = msg->timestamp;
-  reference.position_ned = array3_to_eigen(msg->position);
-  reference.velocity_ned = array3_to_eigen(msg->velocity);
-  reference.acceleration_ned = Eigen::Vector3d(
-    sanitize_nan(msg->acceleration[0], 0.0),
-    sanitize_nan(msg->acceleration[1], 0.0),
-    sanitize_nan(msg->acceleration[2], 0.0));
-  reference.yaw = sanitize_nan(msg->yaw, 0.0);
-  reference.yaw_rate = sanitize_nan(msg->yawspeed, 0.0);
-  latest_reference_ = reference;
+  TrajectoryReferenceHorizon horizon;
+  horizon.timestamp_us = stamp_to_us(msg->header.stamp);
+  if (horizon.timestamp_us == 0ULL) {
+    horizon.timestamp_us = current_timestamp_us();
+  }
+  horizon.dt = static_cast<double>(msg->dt);
+  horizon.points.reserve(msg->points.size());
+
+  for (const auto & point_msg : msg->points) {
+    TrajectoryReferencePoint point;
+    point.timestamp_us = horizon.timestamp_us + duration_to_us(point_msg.time_from_start);
+    point.position_ned = Eigen::Vector3d(
+      point_msg.position_ned.x,
+      point_msg.position_ned.y,
+      point_msg.position_ned.z);
+    point.velocity_ned = Eigen::Vector3d(
+      point_msg.velocity_ned.x,
+      point_msg.velocity_ned.y,
+      point_msg.velocity_ned.z);
+    point.acceleration_ned = Eigen::Vector3d(
+      point_msg.acceleration_ned.x,
+      point_msg.acceleration_ned.y,
+      point_msg.acceleration_ned.z);
+    point.q_body_to_ned = Eigen::Quaterniond(
+      sanitize_nan(point_msg.q_body_to_ned.w, 1.0),
+      sanitize_nan(point_msg.q_body_to_ned.x, 0.0),
+      sanitize_nan(point_msg.q_body_to_ned.y, 0.0),
+      sanitize_nan(point_msg.q_body_to_ned.z, 0.0)).normalized();
+    point.body_rates_frd = Eigen::Vector3d(
+      point_msg.body_rates_frd.x,
+      point_msg.body_rates_frd.y,
+      point_msg.body_rates_frd.z);
+    for (int i = 0; i < kInputDim; ++i) {
+      point.u_ref[static_cast<size_t>(i)] =
+        static_cast<double>(point_msg.u_ref[static_cast<size_t>(i)]);
+    }
+    horizon.points.push_back(point);
+  }
+
+  latest_reference_horizon_ = std::move(horizon);
   last_reference_received_time_ = this->now();
 }
 
@@ -214,9 +268,9 @@ bool NmpcNode::is_armed() const
          latest_vehicle_status_->arming_state == px4_msgs::msg::VehicleStatus::ARMING_STATE_ARMED;
 }
 
-bool NmpcNode::has_fresh_trajectory() const
+bool NmpcNode::has_fresh_horizon() const
 {
-  if (!latest_reference_) {
+  if (!latest_reference_horizon_) {
     return false;
   }
 
@@ -225,6 +279,11 @@ bool NmpcNode::has_fresh_trajectory() const
   }
 
   return (this->now() - last_reference_received_time_).seconds() <= trajectory_timeout_s_;
+}
+
+bool NmpcNode::horizon_matches_solver_shape(const TrajectoryReferenceHorizon & horizon) const
+{
+  return horizon.points.size() == static_cast<size_t>(params_.steps + 1);
 }
 
 uint64_t NmpcNode::current_timestamp_us() const
@@ -251,12 +310,12 @@ void NmpcNode::set_phase(FlightPhase new_phase)
 void NmpcNode::initialize_takeoff_reference(const NmpcState & state)
 {
   hover_reference_ = make_hover_reference_from_state(
-    state, state.position_ned.z() - takeoff_height_m_);
+    state, state.position_ned.z() - takeoff_height_m_, params_);
 }
 
 void NmpcNode::initialize_hover_reference(const NmpcState & state)
 {
-  hover_reference_ = make_hover_reference_from_state(state, state.position_ned.z());
+  hover_reference_ = make_hover_reference_from_state(state, state.position_ned.z(), params_);
 }
 
 void NmpcNode::publish_planner_start() const
@@ -266,11 +325,18 @@ void NmpcNode::publish_planner_start() const
   planner_start_pub_->publish(msg);
 }
 
-void NmpcNode::publish_hover_command(
+void NmpcNode::publish_tracking_command(
   const NmpcState & state,
-  const TrajectoryReference & reference)
+  const TrajectoryReferencePoint & reference_point)
 {
-  const auto motor_thrusts_n = solver_.solve(state, reference);
+  publish_tracking_command(state, make_constant_reference_horizon(reference_point, params_));
+}
+
+void NmpcNode::publish_tracking_command(
+  const NmpcState & state,
+  const TrajectoryReferenceHorizon & reference_horizon)
+{
+  const auto motor_thrusts_n = solver_.solve(state, reference_horizon);
   publish_actuator_motors(state.timestamp_us, state.timestamp_us, motor_thrusts_n);
   publish_vehicle_thrust_setpoint(state.timestamp_us, state.timestamp_us, motor_thrusts_n);
 }
@@ -393,7 +459,7 @@ void NmpcNode::control_loop()
 
     case FlightPhase::TAKEOFF:
       {
-        publish_hover_command(state, hover_reference_);
+        publish_tracking_command(state, hover_reference_);
         const double position_error_m =
           std::abs(state.position_ned.z() - hover_reference_.position_ned.z());
         const double vertical_speed_m_s = std::abs(state.velocity_ned.z());
@@ -412,22 +478,29 @@ void NmpcNode::control_loop()
         publish_planner_start();
         planner_start_sent_ = true;
       }
-      publish_hover_command(state, hover_reference_);
-      if (has_fresh_trajectory()) {
+      publish_tracking_command(state, hover_reference_);
+      if (has_fresh_horizon() &&
+        latest_reference_horizon_ &&
+        horizon_matches_solver_shape(*latest_reference_horizon_))
+      {
         set_phase(FlightPhase::TRACK_TRAJECTORY);
       }
       break;
 
     case FlightPhase::TRACK_TRAJECTORY:
-      if (!has_fresh_trajectory()) {
+      if (
+        !has_fresh_horizon() ||
+        !latest_reference_horizon_ ||
+        !horizon_matches_solver_shape(*latest_reference_horizon_))
+      {
         RCLCPP_WARN_THROTTLE(
           get_logger(), *get_clock(), 2000,
           "Trajectory timed out, returning to hover and waiting for planner");
         initialize_hover_reference(state);
         set_phase(FlightPhase::WAIT_FOR_TRAJECTORY);
-        publish_hover_command(state, hover_reference_);
+        publish_tracking_command(state, hover_reference_);
       } else {
-        publish_hover_command(state, *latest_reference_);
+        publish_tracking_command(state, *latest_reference_horizon_);
       }
       break;
   }

@@ -1,0 +1,12 @@
+trajectory_planner_node:
+  ros__parameters:
+    planner:
+      publish_rate_hz: 50.0
+      trajectory_type: circle
+      radius: 1.5
+      speed: 1.0
+      center_ned: [0.0, 0.0, -1.5]
+      base_height_ned: -1.5
+      tilt_angle_rad: 0.35
+      yaw_mode: track_velocity
+      start_delay_s: 0.0

@@ -12,6 +12,8 @@ namespace px4nmpc
 NmpcSolver::NmpcSolver(const ControllerParams & params)
 : params_(params)
 {
+  previous_applied_u_ = hover_motor_thrusts();
+  previous_u_sequence_.assign(static_cast<size_t>(params_.steps), previous_applied_u_);
 }
 
 NmpcSolver::~NmpcSolver()
@@ -71,16 +73,16 @@ void NmpcSolver::set_stage_weights()
 }
 
 void NmpcSolver::set_stage_references(
-  const NmpcState & state,
-  const TrajectoryReference & reference)
+  const TrajectoryReferenceHorizon & reference_horizon)
 {
-  const auto yref = make_stage_reference(reference, params_, state.q_body_to_ned);
-  const auto xref = make_reference_state_vector(reference, params_, state.q_body_to_ned);
-
   for (int stage = 0; stage < params_.steps; ++stage) {
+    const auto yref = make_stage_reference(reference_horizon.points.at(static_cast<size_t>(stage)));
     ocp_nlp_cost_model_set(
       nlp_config_, nlp_dims_, nlp_in_, stage, "yref", const_cast<double *>(yref.data()));
   }
+
+  const auto xref = make_reference_state_vector(
+    reference_horizon.points.at(static_cast<size_t>(params_.steps)));
   ocp_nlp_cost_model_set(
     nlp_config_, nlp_dims_, nlp_in_, params_.steps, "yref", const_cast<double *>(xref.data()));
 }
@@ -89,12 +91,14 @@ void NmpcSolver::set_initial_guess(const NmpcState & state)
 {
   const auto x0 = make_state_vector(state);
   const auto hover = hover_motor_thrusts();
+  const auto shifted_u = shift_warm_start_sequence(previous_u_sequence_, hover, params_.steps);
 
   for (int stage = 0; stage < params_.steps; ++stage) {
     ocp_nlp_out_set(
       nlp_config_, nlp_dims_, nlp_out_, nlp_in_, stage, "x", const_cast<double *>(x0.data()));
     ocp_nlp_out_set(
-      nlp_config_, nlp_dims_, nlp_out_, nlp_in_, stage, "u", const_cast<double *>(hover.data()));
+      nlp_config_, nlp_dims_, nlp_out_, nlp_in_, stage, "u",
+      const_cast<double *>(shifted_u[static_cast<size_t>(stage)].data()));
   }
   ocp_nlp_out_set(
     nlp_config_, nlp_dims_, nlp_out_, nlp_in_, params_.steps, "x", const_cast<double *>(x0.data()));
@@ -108,9 +112,13 @@ std::array<double, kInputDim> NmpcSolver::hover_motor_thrusts() const
 
 std::array<double, kInputDim> NmpcSolver::solve(
   const NmpcState & state,
-  const TrajectoryReference & reference)
+  const TrajectoryReferenceHorizon & reference_horizon)
 {
   if (!initialize()) {
+    return hover_motor_thrusts();
+  }
+
+  if (reference_horizon.points.size() != static_cast<size_t>(params_.steps + 1)) {
     return hover_motor_thrusts();
   }
 
@@ -120,17 +128,26 @@ std::array<double, kInputDim> NmpcSolver::solve(
   ocp_nlp_constraints_model_set(
     nlp_config_, nlp_dims_, nlp_in_, nlp_out_, 0, "ubx", const_cast<double *>(x0.data()));
 
-  set_stage_references(state, reference);
+  set_stage_references(reference_horizon);
   set_initial_guess(state);
 
   const int status = quad_x_nmpc_acados_solve(capsule_);
   if (status != 0) {
-    return hover_motor_thrusts();
+    return previous_applied_u_;
   }
 
-  std::array<double, kInputDim> u{};
-  ocp_nlp_out_get(nlp_config_, nlp_dims_, nlp_out_, 0, "u", u.data());
-  return clamp_motor_thrusts(u, params_);
+  previous_u_sequence_.assign(static_cast<size_t>(params_.steps), hover_motor_thrusts());
+  for (int stage = 0; stage < params_.steps; ++stage) {
+    ocp_nlp_out_get(
+      nlp_config_, nlp_dims_, nlp_out_, stage, "u",
+      previous_u_sequence_[static_cast<size_t>(stage)].data());
+    previous_u_sequence_[static_cast<size_t>(stage)] = clamp_motor_thrusts(
+      previous_u_sequence_[static_cast<size_t>(stage)], params_);
+  }
+
+  const size_t applied_stage = 0U;
+  previous_applied_u_ = clamp_motor_thrusts(previous_u_sequence_.at(applied_stage), params_);
+  return previous_applied_u_;
 }
 
 }  // namespace px4nmpc

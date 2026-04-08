@@ -61,6 +61,24 @@ struct TrajectoryReference
   double yaw_rate{0.0};
 };
 
+struct TrajectoryReferencePoint
+{
+  uint64_t timestamp_us{0};
+  Eigen::Vector3d position_ned{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d velocity_ned{Eigen::Vector3d::Zero()};
+  Eigen::Vector3d acceleration_ned{Eigen::Vector3d::Zero()};
+  Eigen::Quaterniond q_body_to_ned{Eigen::Quaterniond::Identity()};
+  Eigen::Vector3d body_rates_frd{Eigen::Vector3d::Zero()};
+  std::array<double, kInputDim> u_ref{{0.0, 0.0, 0.0, 0.0}};
+};
+
+struct TrajectoryReferenceHorizon
+{
+  uint64_t timestamp_us{0};
+  double dt{0.0};
+  std::vector<TrajectoryReferencePoint> points;
+};
+
 struct Wrench
 {
   double total_thrust_n{0.0};
@@ -215,6 +233,18 @@ inline std::array<double, kStateDim> make_reference_state_vector(
   };
 }
 
+inline std::array<double, kStateDim> make_reference_state_vector(
+  const TrajectoryReferencePoint & reference)
+{
+  Eigen::Quaterniond q = reference.q_body_to_ned.normalized();
+  return {
+    reference.position_ned.x(), reference.position_ned.y(), reference.position_ned.z(),
+    reference.velocity_ned.x(), reference.velocity_ned.y(), reference.velocity_ned.z(),
+    q.w(), q.x(), q.y(), q.z(),
+    reference.body_rates_frd.x(), reference.body_rates_frd.y(), reference.body_rates_frd.z()
+  };
+}
+
 inline std::array<double, kStageCostDim> make_stage_reference(
   const TrajectoryReference & reference,
   const ControllerParams & params,
@@ -229,6 +259,37 @@ inline std::array<double, kStageCostDim> make_stage_reference(
   yref[kStateDim + 2] = hover_force_n;
   yref[kStateDim + 3] = hover_force_n;
   return yref;
+}
+
+inline std::array<double, kStageCostDim> make_stage_reference(
+  const TrajectoryReferencePoint & reference)
+{
+  const auto x_ref = make_reference_state_vector(reference);
+  std::array<double, kStageCostDim> yref{};
+  std::copy(x_ref.begin(), x_ref.end(), yref.begin());
+  std::copy(reference.u_ref.begin(), reference.u_ref.end(), yref.begin() + kStateDim);
+  return yref;
+}
+
+inline std::vector<std::array<double, kInputDim>> shift_warm_start_sequence(
+  const std::vector<std::array<double, kInputDim>> & previous_sequence,
+  const std::array<double, kInputDim> & fallback_input,
+  int steps)
+{
+  if (steps <= 0) {
+    return {};
+  }
+
+  std::vector<std::array<double, kInputDim>> shifted(static_cast<size_t>(steps), fallback_input);
+  if (previous_sequence.size() != static_cast<size_t>(steps)) {
+    return shifted;
+  }
+
+  for (int stage = 0; stage < steps - 1; ++stage) {
+    shifted[static_cast<size_t>(stage)] = previous_sequence[static_cast<size_t>(stage + 1)];
+  }
+  shifted.back() = previous_sequence.back();
+  return shifted;
 }
 
 inline std::vector<double> make_stage_weight_matrix(const ControllerParams & params)

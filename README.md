@@ -16,7 +16,9 @@ The current implementation targets a standard Quad-X airframe with 4 motors and 
 - Internal optimization in physical motor thrust, final output mapped to `0~1` throttle
 - Built-in offboard flight state machine
 - Hover when no trajectory is available
-- Track reference trajectory from `px4_msgs::msg::TrajectorySetpoint`
+- Track an `N+1` low-level reference horizon from `px4nmpc::msg::ReferenceTrajectory`
+- Shift warm start using the previous optimal motor-thrust sequence
+- Built-in Python planner with `circle`, `figure_eight`, `tilted_circle`, and `tilted_figure_eight`
 
 # Install
 
@@ -121,13 +123,18 @@ make px4_sitl gz_x500
 
 Wait until QGroundControl is connected.
 
-## 2. Start the controller node
+## 2. Start the controller + planner
 
 In another terminal:
 
 ```bash
 ros2 launch px4nmpc px4nmpc.launch.py
 ```
+
+The launch file starts both:
+
+- `px4nmpc_node`
+- `trajectory_planner_node`
 
 ## 3. Flight process
 
@@ -137,9 +144,42 @@ After the node is launched:
 2. The node waits for `manual arming`
 3. After arming, the vehicle takes off to the configured height
 4. The node publishes a planner start signal
-5. If trajectory data is received, the vehicle starts tracking
-6. If no trajectory is received, the vehicle keeps hovering
-7. If the vehicle leaves `OFFBOARD`, the node exits
+5. The planner starts publishing an `N+1` low-level horizon on `reference/trajectory`
+6. If trajectory data is received, the vehicle starts tracking
+7. If no trajectory is received, the vehicle keeps hovering
+8. If the vehicle leaves `OFFBOARD`, the node exits
+
+The planner publishes:
+
+- `position_ned`
+- `velocity_ned`
+- `acceleration_ned`
+- `q_body_to_ned`
+- `body_rates_frd`
+- `u_ref`
+
+for every horizon point.
+
+## 4. Planner trajectory selection
+
+Planner parameters are in [config/planner.yaml](config/planner.yaml).
+
+Supported `planner.trajectory_type` values:
+
+- `circle`
+- `figure_eight`
+- `tilted_circle`
+- `tilted_figure_eight`
+
+The planner publish rate is intentionally lower than the controller rate.
+
+## 5. SITL operator checklist
+
+1. Confirm the vehicle reaches takeoff hover.
+2. Confirm `planner/start` is published once after takeoff.
+3. Confirm `reference/trajectory` is being published continuously.
+4. Confirm the controller enters tracking.
+5. Confirm timeout returns the vehicle to hover.
 
 # Topics
 
@@ -147,7 +187,7 @@ After the node is launched:
 
 - `/fmu/out/vehicle_odometry`
 - `/fmu/out/vehicle_status_v1`
-- `reference/trajectory_setpoint`
+- `reference/trajectory`
 
 ## Published topics
 
@@ -155,11 +195,16 @@ After the node is launched:
 - `/fmu/in/actuator_motors`
 - `/fmu/in/vehicle_thrust_setpoint`
 - `/fmu/in/vehicle_command`
+
+## Internal coordination topics
+
 - `planner/start`
+- `reference/trajectory`
 
 # Parameters
 
 Main parameters are in [config/quad_x.yaml](config/quad_x.yaml).
+Planner parameters are in [config/planner.yaml](config/planner.yaml).
 
 Important groups:
 
@@ -168,11 +213,13 @@ Important groups:
 - `vehicle`: mass, inertia, arm length, yaw moment coefficient
 - `motors`: maximum thrust and thrust-to-throttle mapping
 - `weights`: NMPC cost weights
+- `planner`: trajectory type, geometry, and publish rate
 
 # Notes
 
 - The controller currently targets Quad-X only
-- The current reference input is directly copied across the prediction horizon
+- The controller keeps the existing PX4 `/fmu/in/*` direct interface and `NED/FRD` convention
+- The planner publishes a full-state low-level horizon instead of a single setpoint
 - The runtime node uses physical motor thrust internally and only performs throttle normalization at the final actuator output
 - The current setup is verified in simulation first, and is structured for later migration to real hardware and multi-vehicle use
 

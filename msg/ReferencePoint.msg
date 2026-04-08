@@ -1,0 +1,7 @@
+geometry_msgs/Point position_ned
+geometry_msgs/Vector3 velocity_ned
+geometry_msgs/Vector3 acceleration_ned
+geometry_msgs/Quaternion q_body_to_ned
+geometry_msgs/Vector3 body_rates_frd
+float32[4] u_ref
+builtin_interfaces/Duration time_from_start

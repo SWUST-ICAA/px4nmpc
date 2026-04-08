@@ -21,10 +21,10 @@ public:
   bool initialize();
   std::array<double, kInputDim> solve(
     const NmpcState & state,
-    const TrajectoryReference & reference);
+    const TrajectoryReferenceHorizon & reference_horizon);
 
 private:
-  void set_stage_references(const NmpcState & state, const TrajectoryReference & reference);
+  void set_stage_references(const TrajectoryReferenceHorizon & reference_horizon);
   void set_stage_weights();
   void set_initial_guess(const NmpcState & state);
   std::array<double, kInputDim> hover_motor_thrusts() const;
@@ -37,6 +37,8 @@ private:
   ocp_nlp_out * nlp_out_{nullptr};
   ocp_nlp_solver * nlp_solver_{nullptr};
   bool initialized_{false};
+  std::vector<std::array<double, kInputDim>> previous_u_sequence_;
+  std::array<double, kInputDim> previous_applied_u_{};
 };
 
 }  // namespace px4nmpc
