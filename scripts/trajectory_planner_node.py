@@ -16,6 +16,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.append(SCRIPT_DIR)
 
 from reference_dynamics import (  # noqa: E402
+    align_quaternion_sign,
     body_rates_from_quaternion_samples,
     body_torque_from_rates,
     motor_thrust_feedforward_from_wrench,
@@ -144,6 +145,8 @@ class TrajectoryPlannerNode(Node):
             q_body_to_ned = quaternion_from_accel_and_yaw_ned(
                 acceleration_ned, yaw_ref, self.gravity
             )
+            if quaternions:
+                q_body_to_ned = align_quaternion_sign(q_body_to_ned, quaternions[-1])
             positions.append(position_ned)
             velocities.append(velocity_ned)
             accelerations.append(acceleration_ned)

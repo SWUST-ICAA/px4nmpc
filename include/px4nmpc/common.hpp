@@ -203,6 +203,18 @@ inline Eigen::Quaterniond quaternion_from_yaw_accel_ned(
   return Eigen::Quaterniond(rotation).normalized();
 }
 
+inline Eigen::Quaterniond align_quaternion_sign(
+  const Eigen::Quaterniond & quaternion,
+  const Eigen::Quaterniond & anchor)
+{
+  Eigen::Quaterniond aligned = quaternion.normalized();
+  const Eigen::Quaterniond normalized_anchor = anchor.normalized();
+  if (normalized_anchor.coeffs().dot(aligned.coeffs()) < 0.0) {
+    aligned.coeffs() *= -1.0;
+  }
+  return aligned;
+}
+
 inline std::array<double, kStateDim> make_state_vector(const NmpcState & state)
 {
   Eigen::Quaterniond q = state.q_body_to_ned.normalized();
@@ -245,6 +257,16 @@ inline std::array<double, kStateDim> make_reference_state_vector(
   };
 }
 
+inline std::array<double, kStateDim> make_reference_state_vector(
+  const TrajectoryReferencePoint & reference,
+  const Eigen::Quaterniond & anchor_q_body_to_ned)
+{
+  TrajectoryReferencePoint aligned_reference = reference;
+  aligned_reference.q_body_to_ned =
+    align_quaternion_sign(reference.q_body_to_ned, anchor_q_body_to_ned);
+  return make_reference_state_vector(aligned_reference);
+}
+
 inline std::array<double, kStageCostDim> make_stage_reference(
   const TrajectoryReference & reference,
   const ControllerParams & params,
@@ -265,6 +287,17 @@ inline std::array<double, kStageCostDim> make_stage_reference(
   const TrajectoryReferencePoint & reference)
 {
   const auto x_ref = make_reference_state_vector(reference);
+  std::array<double, kStageCostDim> yref{};
+  std::copy(x_ref.begin(), x_ref.end(), yref.begin());
+  std::copy(reference.u_ref.begin(), reference.u_ref.end(), yref.begin() + kStateDim);
+  return yref;
+}
+
+inline std::array<double, kStageCostDim> make_stage_reference(
+  const TrajectoryReferencePoint & reference,
+  const Eigen::Quaterniond & anchor_q_body_to_ned)
+{
+  const auto x_ref = make_reference_state_vector(reference, anchor_q_body_to_ned);
   std::array<double, kStageCostDim> yref{};
   std::copy(x_ref.begin(), x_ref.end(), yref.begin());
   std::copy(reference.u_ref.begin(), reference.u_ref.end(), yref.begin() + kStateDim);

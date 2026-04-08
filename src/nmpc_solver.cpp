@@ -73,16 +73,22 @@ void NmpcSolver::set_stage_weights()
 }
 
 void NmpcSolver::set_stage_references(
-  const TrajectoryReferenceHorizon & reference_horizon)
+  const TrajectoryReferenceHorizon & reference_horizon,
+  const Eigen::Quaterniond & current_q_body_to_ned)
 {
+  Eigen::Quaterniond anchor_q_body_to_ned = current_q_body_to_ned.normalized();
   for (int stage = 0; stage < params_.steps; ++stage) {
-    const auto yref = make_stage_reference(reference_horizon.points.at(static_cast<size_t>(stage)));
+    const auto & reference_point = reference_horizon.points.at(static_cast<size_t>(stage));
+    const auto yref = make_stage_reference(reference_point, anchor_q_body_to_ned);
+    anchor_q_body_to_ned = align_quaternion_sign(
+      reference_point.q_body_to_ned, anchor_q_body_to_ned);
     ocp_nlp_cost_model_set(
       nlp_config_, nlp_dims_, nlp_in_, stage, "yref", const_cast<double *>(yref.data()));
   }
 
   const auto xref = make_reference_state_vector(
-    reference_horizon.points.at(static_cast<size_t>(params_.steps)));
+    reference_horizon.points.at(static_cast<size_t>(params_.steps)),
+    anchor_q_body_to_ned);
   ocp_nlp_cost_model_set(
     nlp_config_, nlp_dims_, nlp_in_, params_.steps, "yref", const_cast<double *>(xref.data()));
 }
@@ -128,7 +134,7 @@ std::array<double, kInputDim> NmpcSolver::solve(
   ocp_nlp_constraints_model_set(
     nlp_config_, nlp_dims_, nlp_in_, nlp_out_, 0, "ubx", const_cast<double *>(x0.data()));
 
-  set_stage_references(reference_horizon);
+  set_stage_references(reference_horizon, state.q_body_to_ned);
   set_initial_guess(state);
 
   const int status = quad_x_nmpc_acados_solve(capsule_);

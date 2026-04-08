@@ -24,7 +24,9 @@ public:
     const TrajectoryReferenceHorizon & reference_horizon);
 
 private:
-  void set_stage_references(const TrajectoryReferenceHorizon & reference_horizon);
+  void set_stage_references(
+    const TrajectoryReferenceHorizon & reference_horizon,
+    const Eigen::Quaterniond & current_q_body_to_ned);
   void set_stage_weights();
   void set_initial_guess(const NmpcState & state);
   std::array<double, kInputDim> hover_motor_thrusts() const;

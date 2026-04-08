@@ -20,6 +20,14 @@ def quaternion_normalize(q_wxyz: np.ndarray) -> np.ndarray:
     )
 
 
+def align_quaternion_sign(q_wxyz: np.ndarray, anchor_q_wxyz: np.ndarray) -> np.ndarray:
+    q = quaternion_normalize(q_wxyz)
+    anchor_q = quaternion_normalize(anchor_q_wxyz)
+    if float(np.dot(q, anchor_q)) < 0.0:
+        q = -q
+    return q
+
+
 def quaternion_conjugate(q_wxyz: np.ndarray) -> np.ndarray:
     q = quaternion_normalize(q_wxyz)
     return np.array([q[0], -q[1], -q[2], -q[3]], dtype=float)
@@ -128,9 +136,7 @@ def body_rates_from_quaternion_samples(
         return np.zeros(3, dtype=float)
 
     q_now = quaternion_normalize(q_now_wxyz)
-    q_next = quaternion_normalize(q_next_wxyz)
-    if float(np.dot(q_now, q_next)) < 0.0:
-        q_next = -q_next
+    q_next = align_quaternion_sign(q_next_wxyz, q_now)
 
     q_delta = quaternion_multiply(quaternion_conjugate(q_now), q_next)
     q_delta = quaternion_normalize(q_delta)
