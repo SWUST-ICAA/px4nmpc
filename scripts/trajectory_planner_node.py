@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import math
 import os
 import sys
 from typing import Callable, Tuple
@@ -52,7 +53,7 @@ class TrajectoryPlannerNode(Node):
         self.declare_parameter("planner.speed", 1.0)
         self.declare_parameter("planner.center_ned", [0.0, 0.0, -1.5])
         self.declare_parameter("planner.base_height_ned", -1.5)
-        self.declare_parameter("planner.tilt_angle_rad", 0.35)
+        self.declare_parameter("planner.tilt_angle_deg", 20.0)
         self.declare_parameter("planner.yaw_mode", "track_velocity")
         self.declare_parameter("planner.start_delay_s", 0.0)
 
@@ -84,7 +85,9 @@ class TrajectoryPlannerNode(Node):
         self.speed = float(self.get_parameter("planner.speed").value)
         self.center_ned = np.array(self.get_parameter("planner.center_ned").value, dtype=float)
         self.base_height_ned = float(self.get_parameter("planner.base_height_ned").value)
-        self.tilt_angle_rad = float(self.get_parameter("planner.tilt_angle_rad").value)
+        self.tilt_angle_rad = math.radians(
+            float(self.get_parameter("planner.tilt_angle_deg").value)
+        )
         self.yaw_mode = str(self.get_parameter("planner.yaw_mode").value)
         self.start_delay_s = float(self.get_parameter("planner.start_delay_s").value)
         self.trajectory_generator: Callable = get_trajectory_generator(self.trajectory_type)
