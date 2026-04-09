@@ -1,4 +1,6 @@
 # px4nmpc
+![Demo](image/demo.gif)
+
 ![Group](https://img.shields.io/badge/Group-SWUST--ICAA-success)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 [![Solver](https://img.shields.io/badge/Solver-ACADOS-blue)](https://github.com/acados/acados)
