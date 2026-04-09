@@ -127,6 +127,16 @@ def yaw_from_velocity_ned(velocity_ned: np.ndarray, fallback_yaw: float = 0.0) -
     return math.atan2(velocity[1], velocity[0])
 
 
+def yaw_from_quaternion_wxyz(q_wxyz: np.ndarray, fallback_yaw: float = 0.0) -> float:
+    q = quaternion_normalize(q_wxyz)
+    w, x, y, z = q
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    if not math.isfinite(siny_cosp) or not math.isfinite(cosy_cosp):
+        return float(fallback_yaw)
+    return math.atan2(siny_cosp, cosy_cosp)
+
+
 def body_rates_from_quaternion_samples(
     q_now_wxyz: np.ndarray,
     q_next_wxyz: np.ndarray,

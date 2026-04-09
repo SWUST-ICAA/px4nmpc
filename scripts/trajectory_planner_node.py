@@ -3,12 +3,14 @@
 import math
 import os
 import sys
-from typing import Callable, Tuple
+from typing import Callable, Optional, Tuple
 
 import numpy as np
 import rclpy
+from px4_msgs.msg import VehicleOdometry
 from px4nmpc.msg import ReferencePoint, ReferenceTrajectory
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import Bool
 
 
@@ -22,6 +24,7 @@ from reference_dynamics import (  # noqa: E402
     body_torque_from_rates,
     motor_thrust_feedforward_from_wrench,
     quaternion_from_accel_and_yaw_ned,
+    yaw_from_quaternion_wxyz,
     yaw_from_velocity_ned,
 )
 from trajectory_library import get_trajectory_generator  # noqa: E402
@@ -51,14 +54,20 @@ class TrajectoryPlannerNode(Node):
         self.declare_parameter("planner.trajectory_type", "circle")
         self.declare_parameter("planner.radius", 1.5)
         self.declare_parameter("planner.speed", 1.0)
-        self.declare_parameter("planner.center_ned", [0.0, 0.0, -1.5])
+        self.declare_parameter("planner.period_s", 6.0)
+        self.declare_parameter("planner.lissajous_x_amplitude_m", 1.5)
+        self.declare_parameter("planner.lissajous_y_amplitude_m", 0.75)
         self.declare_parameter("planner.base_height_ned", -1.5)
         self.declare_parameter("planner.tilt_angle_deg", 20.0)
         self.declare_parameter("planner.yaw_mode", "track_velocity")
-        self.declare_parameter("planner.start_delay_s", 0.0)
 
         self.enabled = False
         self.start_time_s = 0.0
+        self.latest_position_ned: Optional[np.ndarray] = None
+        self.latest_yaw_rad: Optional[float] = None
+        self.active_center_ned: Optional[np.ndarray] = None
+        self.active_base_height_ned = 0.0
+        self.locked_yaw_rad = 0.0
 
         self.steps = int(self.get_parameter("controller.steps").value)
         self.prediction_horizon_s = float(
@@ -83,46 +92,117 @@ class TrajectoryPlannerNode(Node):
         self.trajectory_type = str(self.get_parameter("planner.trajectory_type").value)
         self.radius = float(self.get_parameter("planner.radius").value)
         self.speed = float(self.get_parameter("planner.speed").value)
-        self.center_ned = np.array(self.get_parameter("planner.center_ned").value, dtype=float)
+        self.period_s = float(self.get_parameter("planner.period_s").value)
+        self.lissajous_x_amplitude_m = float(
+            self.get_parameter("planner.lissajous_x_amplitude_m").value
+        )
+        self.lissajous_y_amplitude_m = float(
+            self.get_parameter("planner.lissajous_y_amplitude_m").value
+        )
         self.base_height_ned = float(self.get_parameter("planner.base_height_ned").value)
         self.tilt_angle_rad = math.radians(
             float(self.get_parameter("planner.tilt_angle_deg").value)
         )
         self.yaw_mode = str(self.get_parameter("planner.yaw_mode").value)
-        self.start_delay_s = float(self.get_parameter("planner.start_delay_s").value)
         self.trajectory_generator: Callable = get_trajectory_generator(self.trajectory_type)
 
         self.publisher_ = self.create_publisher(ReferenceTrajectory, "reference/trajectory", 10)
+        self.odom_sub_ = self.create_subscription(
+            VehicleOdometry,
+            "/fmu/out/vehicle_odometry",
+            self.odometry_callback,
+            qos_profile_sensor_data,
+        )
         self.start_sub_ = self.create_subscription(Bool, "planner/start", self.start_callback, 10)
         self.timer_ = self.create_timer(1.0 / max(self.publish_rate_hz, 1.0), self.timer_callback)
 
+    def odometry_callback(self, msg: VehicleOdometry) -> None:
+        if msg.pose_frame != VehicleOdometry.POSE_FRAME_NED:
+            self.get_logger().warning(
+                f"vehicle_odometry pose_frame is not NED: {msg.pose_frame}"
+            )
+            return
+        self.latest_position_ned = np.array(msg.position, dtype=float)
+        self.latest_yaw_rad = yaw_from_quaternion_wxyz(np.array(msg.q, dtype=float))
+
+    def _trajectory_start_offset_ned(self) -> np.ndarray:
+        if self.trajectory_type in ("circle", "tilted_circle"):
+            return np.array([self.radius, 0.0, 0.0], dtype=float)
+        return np.zeros(3, dtype=float)
+
+    def _initialize_runtime_anchor(self, start_position_ned: np.ndarray) -> None:
+        self.active_center_ned = np.asarray(start_position_ned, dtype=float).copy()
+        self.active_center_ned -= self._trajectory_start_offset_ned()
+        self.active_base_height_ned = float(start_position_ned[2])
+
     def start_callback(self, msg: Bool) -> None:
         if msg.data and not self.enabled:
+            if self.latest_position_ned is None:
+                self.get_logger().warning(
+                    "Planner start requested before a NED vehicle_odometry sample was received"
+                )
+                return
+            if self.yaw_mode == "fixed":
+                if self.latest_yaw_rad is None:
+                    self.get_logger().warning(
+                        "Planner start requested before a valid vehicle yaw sample was received"
+                    )
+                    return
+                self.locked_yaw_rad = float(self.latest_yaw_rad)
+                self.get_logger().info(
+                    f"Locked planner fixed yaw to {math.degrees(self.locked_yaw_rad):.1f} deg"
+                )
+            self._initialize_runtime_anchor(self.latest_position_ned)
             self.enabled = True
             self.start_time_s = self.get_clock().now().nanoseconds / 1.0e9
             self.get_logger().info("Planner enabled")
 
     def _sample_path(self, sample_time_s: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        center_ned = self.active_center_ned
+        if center_ned is None:
+            raise RuntimeError("Trajectory planner enabled before runtime center was initialized")
+
         if self.trajectory_type in ("circle", "figure_eight"):
+            if self.trajectory_type == "figure_eight":
+                return self.trajectory_generator(
+                    sample_time_s,
+                    self.lissajous_x_amplitude_m,
+                    self.lissajous_y_amplitude_m,
+                    self.period_s,
+                    center_ned,
+                    self.active_base_height_ned,
+                )
             return self.trajectory_generator(
                 sample_time_s,
                 self.radius,
                 self.speed,
-                self.center_ned,
-                self.base_height_ned,
+                center_ned,
+                self.active_base_height_ned,
+            )
+
+        if self.trajectory_type == "tilted_figure_eight":
+            return self.trajectory_generator(
+                sample_time_s,
+                self.lissajous_x_amplitude_m,
+                self.lissajous_y_amplitude_m,
+                self.period_s,
+                center_ned,
+                self.tilt_angle_rad,
             )
 
         return self.trajectory_generator(
             sample_time_s,
             self.radius,
             self.speed,
-            self.center_ned,
+            center_ned,
             self.tilt_angle_rad,
         )
 
     def _yaw_reference(self, velocity_ned: np.ndarray, fallback_yaw: float) -> float:
         if self.yaw_mode == "track_velocity":
             return yaw_from_velocity_ned(velocity_ned, fallback_yaw)
+        if self.yaw_mode == "fixed":
+            return self.locked_yaw_rad
         return 0.0
 
     def timer_callback(self) -> None:
@@ -131,8 +211,6 @@ class TrajectoryPlannerNode(Node):
 
         now_s = self.get_clock().now().nanoseconds / 1.0e9
         elapsed_s = now_s - self.start_time_s
-        if elapsed_s < self.start_delay_s:
-            return
 
         sample_times_s = [elapsed_s + index * self.horizon_dt for index in range(self.steps + 1)]
 

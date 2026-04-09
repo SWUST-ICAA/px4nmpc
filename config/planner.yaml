@@ -1,45 +1,34 @@
 trajectory_planner_node:
   ros__parameters:
     planner:
-      # Planner publish rate in Hz.
-      # This is the ROS publish frequency of the rolling reference horizon.
+      # Reference publish rate [Hz]
       publish_rate_hz: 50.0
 
-      # Geometric trajectory family.
-      # Supported values:
-      #   circle              : horizontal circle at fixed base_height_ned
-      #   figure_eight        : horizontal figure-eight at fixed base_height_ned
-      #   tilted_circle       : circle tilted around the x-axis by tilt_angle_deg
-      #   tilted_figure_eight : figure-eight tilted around the x-axis by tilt_angle_deg
+      # circle | figure_eight | tilted_circle | tilted_figure_eight
+      # figure_eight variants use a Lissajous profile
       trajectory_type: circle
 
-      # Common geometric parameters used by all trajectory families.
-      # radius [m] : main lateral size of the trajectory
-      # speed  [m/s] : nominal path speed
-      radius: 1.5
-      speed: 1.0
+      # Circle radius [m]
+      radius: 10.0
 
-      # Trajectory center in NED world frame [north, east, down], meters.
-      # For non-tilted trajectories, z is usually kept consistent with base_height_ned.
-      center_ned: [0.0, 0.0, -1.5]
+      # Circle speed [m/s]
+      speed: 5.0
 
-      # Fixed altitude in NED down coordinate [m].
-      # Used by: circle, figure_eight
-      # Not used by: tilted_circle, tilted_figure_eight
+      # Lissajous period [s]
+      period_s: 6.0
+
+      # Lissajous x amplitude [m]
+      lissajous_x_amplitude_m: 10.0
+
+      # Lissajous y amplitude [m]
+      lissajous_y_amplitude_m: 5.0
+
+      # Base height in NED down [m] for horizontal trajectories
       base_height_ned: -1.5
 
-      # Tilt angle in degrees, applied around the x-axis of the local path frame.
-      # Examples: 15.0, 30.0, 45.0, 60.0
-      # Used by: tilted_circle, tilted_figure_eight
-      # Not used by: circle, figure_eight
+      # Tilt angle [deg] for tilted trajectories
       tilt_angle_deg: 20.0
 
-      # Yaw reference strategy.
-      # Supported values:
-      #   track_velocity : yaw follows horizontal velocity direction
-      # Any other value currently falls back to zero yaw in code, but should be avoided here.
-      yaw_mode: track_velocity
-
-      # Delay after receiving planner/start before publishing trajectory [s].
-      # Useful when you want the vehicle to stabilize briefly after takeoff.
-      start_delay_s: 0.0
+      # track_velocity | fixed
+      # fixed locks the current vehicle yaw when planner/start arrives
+      yaw_mode: fixed

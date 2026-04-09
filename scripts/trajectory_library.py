@@ -14,6 +14,10 @@ def _omega_from_speed(radius: float, speed: float) -> float:
     return float(speed) / max(float(radius), 1e-6)
 
 
+def _omega_from_period(period_s: float) -> float:
+    return 2.0 * math.pi / max(float(period_s), 1e-6)
+
+
 def _rotation_x(angle_rad: float) -> np.ndarray:
     c = math.cos(angle_rad)
     s = math.sin(angle_rad)
@@ -67,20 +71,21 @@ def circle_ned(
 
 def figure_eight_ned(
     t: float,
-    radius: float,
-    speed: float,
+    x_amplitude: float,
+    y_amplitude: float,
+    period_s: float,
     center: Array3,
     z_ned: float,
 ) -> TrajectorySample:
-    omega = _omega_from_speed(radius, speed)
-    x = center[0] + radius * math.sin(omega * t)
-    y = center[1] + 0.5 * radius * math.sin(2.0 * omega * t)
+    omega = _omega_from_period(period_s)
+    x = center[0] + x_amplitude * math.sin(omega * t)
+    y = center[1] + y_amplitude * math.sin(3.0 * omega * t)
     z = z_ned
-    vx = radius * omega * math.cos(omega * t)
-    vy = radius * omega * math.cos(2.0 * omega * t)
+    vx = x_amplitude * omega * math.cos(omega * t)
+    vy = 3.0 * y_amplitude * omega * math.cos(3.0 * omega * t)
     vz = 0.0
-    ax = -radius * omega * omega * math.sin(omega * t)
-    ay = -2.0 * radius * omega * omega * math.sin(2.0 * omega * t)
+    ax = -x_amplitude * omega * omega * math.sin(omega * t)
+    ay = -9.0 * y_amplitude * omega * omega * math.sin(3.0 * omega * t)
     az = 0.0
     return (
         np.array([x, y, z], dtype=float),
@@ -123,24 +128,29 @@ def tilted_circle_ned(
 
 def tilted_figure_eight_ned(
     t: float,
-    radius: float,
-    speed: float,
+    x_amplitude: float,
+    y_amplitude: float,
+    period_s: float,
     center: Array3,
     tilt_angle_rad: float,
 ) -> TrajectorySample:
-    omega = _omega_from_speed(radius, speed)
+    omega = _omega_from_period(period_s)
     position_local = np.array(
-        [radius * math.sin(omega * t), 0.5 * radius * math.sin(2.0 * omega * t), 0.0],
+        [x_amplitude * math.sin(omega * t), y_amplitude * math.sin(3.0 * omega * t), 0.0],
         dtype=float,
     )
     velocity_local = np.array(
-        [radius * omega * math.cos(omega * t), radius * omega * math.cos(2.0 * omega * t), 0.0],
+        [
+            x_amplitude * omega * math.cos(omega * t),
+            3.0 * y_amplitude * omega * math.cos(3.0 * omega * t),
+            0.0,
+        ],
         dtype=float,
     )
     acceleration_local = np.array(
         [
-            -radius * omega * omega * math.sin(omega * t),
-            -2.0 * radius * omega * omega * math.sin(2.0 * omega * t),
+            -x_amplitude * omega * omega * math.sin(omega * t),
+            -9.0 * y_amplitude * omega * omega * math.sin(3.0 * omega * t),
             0.0,
         ],
         dtype=float,
@@ -172,8 +182,9 @@ if __name__ == "__main__":
     print("circle_ned shapes:", [value.shape for value in sample])
     tilted_sample = tilted_figure_eight_ned(
         0.5,
-        radius=1.5,
-        speed=1.0,
+        x_amplitude=1.5,
+        y_amplitude=0.75,
+        period_s=4.0,
         center=center,
         tilt_angle_rad=0.35,
     )

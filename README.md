@@ -144,7 +144,7 @@ After the node is launched:
 2. The node waits for `manual arming`
 3. After arming, the vehicle takes off to the configured height
 4. The node publishes a planner start signal
-5. The planner starts publishing an `N+1` low-level horizon on `reference/trajectory`
+5. The planner uses the current vehicle position to initialize the trajectory start and then starts publishing an `N+1` low-level horizon on `reference/trajectory`
 6. If trajectory data is received, the vehicle starts tracking
 7. If no trajectory is received, the vehicle keeps hovering
 8. If the vehicle leaves `OFFBOARD`, the node exits
@@ -170,6 +170,22 @@ Supported `planner.trajectory_type` values:
 - `figure_eight`
 - `tilted_circle`
 - `tilted_figure_eight`
+
+Key planner parameters:
+
+- `planner.radius`: circle radius in meters, used by `circle` and `tilted_circle`
+- `planner.speed`: circle speed in m/s, used by `circle` and `tilted_circle`
+- `planner.period_s`: Lissajous period in seconds, used by `figure_eight` and `tilted_figure_eight`
+- `planner.lissajous_x_amplitude_m`: Lissajous x amplitude in meters
+- `planner.lissajous_y_amplitude_m`: Lissajous y amplitude in meters
+- `planner.base_height_ned`: fallback altitude for horizontal trajectories before runtime start alignment
+- `planner.tilt_angle_deg`: tilt angle in degrees used by `tilted_circle` and `tilted_figure_eight`
+- `planner.yaw_mode`: `track_velocity` or `fixed`
+
+The configuration layer uses degrees for `planner.tilt_angle_deg`. The planner converts this to radians internally before calling the trajectory math helpers.
+When `planner/start` is received, the planner initializes the active trajectory start from the current vehicle position instead of using a fixed `center_ned` parameter.
+When `planner.yaw_mode: fixed`, the planner also locks the current vehicle yaw at the `planner/start` instant and keeps that yaw for the full published horizon.
+The `figure_eight` trajectory names are kept for compatibility, but they now generate Lissajous references. Circle trajectories remain constant-speed. Lissajous trajectories use `period_s` instead of `speed`.
 
 The planner publish rate is intentionally lower than the controller rate.
 
