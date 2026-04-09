@@ -5,7 +5,7 @@ trajectory_planner_node:
       publish_rate_hz: 50.0
 
       # circle | figure_eight | tilted_circle | tilted_figure_eight
-      # figure_eight variants use a Lissajous profile
+      # figure_eight variants use a 1:2 Lissajous profile
       trajectory_type: circle
 
       # Circle radius [m]

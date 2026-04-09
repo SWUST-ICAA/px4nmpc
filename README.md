@@ -192,7 +192,6 @@ Notes:
 - On `planner/start`, the planner anchors the trajectory to the current vehicle position.
 - After `planner/start`, the planner stays on the same geometric path but ramps path speed from zero to nominal over `planner.speed_ramp_time_s`.
 - With `planner.yaw_mode: fixed`, the planner locks the current yaw at `planner/start`.
-- `figure_eight` variants keep the old name for compatibility, but generate Lissajous references.
 
 The planner publish rate is intentionally lower than the controller rate.
 

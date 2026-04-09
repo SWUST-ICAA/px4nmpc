@@ -4,17 +4,23 @@ from launch import LaunchDescription
 from launch_ros.actions import Node
 
 
-def resolve_config_path(filename: str) -> Path:
+def resolve_package_root() -> Path:
     package_name = "px4nmpc"
-    config_relative_path = Path("config") / filename
     launch_file = Path(__file__).resolve()
 
     for ancestor in launch_file.parents:
-        source_config = ancestor / "src" / package_name / config_relative_path
-        if source_config.exists():
-            return source_config
+        if (ancestor / "package.xml").exists() and (ancestor / "config").exists():
+            return ancestor
 
-    return launch_file.parents[1] / config_relative_path
+        source_root = ancestor / "src" / package_name
+        if (source_root / "package.xml").exists() and (source_root / "config").exists():
+            return source_root
+
+    return launch_file.parents[1]
+
+
+def resolve_config_path(filename: str) -> Path:
+    return resolve_package_root() / "config" / filename
 
 
 def generate_launch_description():

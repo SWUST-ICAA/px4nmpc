@@ -27,26 +27,16 @@ from reference_dynamics import (  # noqa: E402
     yaw_from_quaternion_wxyz,
     yaw_from_velocity_ned,
 )
-from trajectory_library import get_trajectory_generator  # noqa: E402
+from trajectory_library import (  # noqa: E402
+    apply_time_reparameterization,
+    get_trajectory_generator,
+    ramped_path_profile,
+)
 
 
 def _seconds_to_duration_fields(seconds: float) -> Tuple[int, int]:
     total_ns = max(0, int(round(float(seconds) * 1.0e9)))
     return total_ns // 1000000000, total_ns % 1000000000
-
-
-def _reparameterized_path_time(elapsed_s: float, speed_ramp_time_s: float) -> float:
-    elapsed = max(float(elapsed_s), 0.0)
-    ramp = float(speed_ramp_time_s)
-
-    if ramp <= 0.0:
-        return elapsed
-
-    if elapsed >= ramp:
-        return elapsed - 0.5 * ramp
-
-    u = elapsed / ramp
-    return ramp * (u ** 3 - 0.5 * u ** 4)
 
 
 class TrajectoryPlannerNode(Node):
@@ -228,8 +218,8 @@ class TrajectoryPlannerNode(Node):
         now_s = self.get_clock().now().nanoseconds / 1.0e9
         elapsed_s = now_s - self.start_time_s
 
-        sample_times_s = [
-            _reparameterized_path_time(
+        sample_profiles = [
+            ramped_path_profile(
                 elapsed_s + index * self.horizon_dt,
                 self.speed_ramp_time_s,
             )
@@ -242,8 +232,16 @@ class TrajectoryPlannerNode(Node):
         quaternions = []
         yaw_ref = 0.0
 
-        for sample_time_s in sample_times_s:
-            position_ned, velocity_ned, acceleration_ned = self._sample_path(sample_time_s)
+        for sample_time_s, path_time_rate, path_time_accel in sample_profiles:
+            position_ned, velocity_path_ned, acceleration_path_ned = self._sample_path(
+                sample_time_s
+            )
+            velocity_ned, acceleration_ned = apply_time_reparameterization(
+                velocity_path_ned,
+                acceleration_path_ned,
+                path_time_rate,
+                path_time_accel,
+            )
             yaw_ref = self._yaw_reference(velocity_ned, yaw_ref)
             q_body_to_ned = quaternion_from_accel_and_yaw_ned(
                 acceleration_ned, yaw_ref, self.gravity

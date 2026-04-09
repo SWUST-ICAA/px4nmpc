@@ -8,6 +8,7 @@ import numpy as np
 
 Array3 = np.ndarray
 TrajectorySample = Tuple[Array3, Array3, Array3]
+PathTimeProfile = Tuple[float, float, float]
 
 
 def _omega_from_speed(radius: float, speed: float) -> float:
@@ -16,6 +17,39 @@ def _omega_from_speed(radius: float, speed: float) -> float:
 
 def _omega_from_period(period_s: float) -> float:
     return 2.0 * math.pi / max(float(period_s), 1e-6)
+
+
+def ramped_path_profile(elapsed_s: float, speed_ramp_time_s: float) -> PathTimeProfile:
+    elapsed = max(float(elapsed_s), 0.0)
+    ramp = float(speed_ramp_time_s)
+
+    if ramp <= 0.0:
+        return elapsed, 1.0, 0.0
+
+    if elapsed >= ramp:
+        return elapsed - 0.5 * ramp, 1.0, 0.0
+
+    u = elapsed / ramp
+    path_time_s = ramp * (u ** 3 - 0.5 * u ** 4)
+    path_time_rate = 3.0 * u * u - 2.0 * u * u * u
+    path_time_accel = (6.0 * u - 6.0 * u * u) / ramp
+    return path_time_s, path_time_rate, path_time_accel
+
+
+def apply_time_reparameterization(
+    velocity_path: Array3,
+    acceleration_path: Array3,
+    path_time_rate: float,
+    path_time_accel: float,
+) -> Tuple[Array3, Array3]:
+    velocity_path = np.asarray(velocity_path, dtype=float)
+    acceleration_path = np.asarray(acceleration_path, dtype=float)
+    velocity = velocity_path * float(path_time_rate)
+    acceleration = (
+        acceleration_path * float(path_time_rate) * float(path_time_rate)
+        + velocity_path * float(path_time_accel)
+    )
+    return velocity, acceleration
 
 
 def _rotation_x(angle_rad: float) -> np.ndarray:
@@ -79,13 +113,13 @@ def figure_eight_ned(
 ) -> TrajectorySample:
     omega = _omega_from_period(period_s)
     x = center[0] + x_amplitude * math.sin(omega * t)
-    y = center[1] + y_amplitude * math.sin(3.0 * omega * t)
+    y = center[1] + y_amplitude * math.sin(2.0 * omega * t)
     z = z_ned
     vx = x_amplitude * omega * math.cos(omega * t)
-    vy = 3.0 * y_amplitude * omega * math.cos(3.0 * omega * t)
+    vy = 2.0 * y_amplitude * omega * math.cos(2.0 * omega * t)
     vz = 0.0
     ax = -x_amplitude * omega * omega * math.sin(omega * t)
-    ay = -9.0 * y_amplitude * omega * omega * math.sin(3.0 * omega * t)
+    ay = -4.0 * y_amplitude * omega * omega * math.sin(2.0 * omega * t)
     az = 0.0
     return (
         np.array([x, y, z], dtype=float),
@@ -136,13 +170,13 @@ def tilted_figure_eight_ned(
 ) -> TrajectorySample:
     omega = _omega_from_period(period_s)
     position_local = np.array(
-        [x_amplitude * math.sin(omega * t), y_amplitude * math.sin(3.0 * omega * t), 0.0],
+        [x_amplitude * math.sin(omega * t), y_amplitude * math.sin(2.0 * omega * t), 0.0],
         dtype=float,
     )
     velocity_local = np.array(
         [
             x_amplitude * omega * math.cos(omega * t),
-            3.0 * y_amplitude * omega * math.cos(3.0 * omega * t),
+            2.0 * y_amplitude * omega * math.cos(2.0 * omega * t),
             0.0,
         ],
         dtype=float,
@@ -150,7 +184,7 @@ def tilted_figure_eight_ned(
     acceleration_local = np.array(
         [
             -x_amplitude * omega * omega * math.sin(omega * t),
-            -9.0 * y_amplitude * omega * omega * math.sin(3.0 * omega * t),
+            -4.0 * y_amplitude * omega * omega * math.sin(2.0 * omega * t),
             0.0,
         ],
         dtype=float,
