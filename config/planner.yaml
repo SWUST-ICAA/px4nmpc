@@ -9,10 +9,14 @@ trajectory_planner_node:
       trajectory_type: circle
 
       # Circle radius [m]
-      radius: 10.0
+      radius: 5.0
 
       # Circle speed [m/s]
       speed: 5.0
+
+      # Fixed-duration path-speed ramp [s] after planner/start.
+      # 0 disables the ramp and uses raw elapsed time.
+      speed_ramp_time_s: 10.0
 
       # Lissajous period [s]
       period_s: 6.0

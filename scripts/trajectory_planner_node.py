@@ -35,6 +35,20 @@ def _seconds_to_duration_fields(seconds: float) -> Tuple[int, int]:
     return total_ns // 1000000000, total_ns % 1000000000
 
 
+def _reparameterized_path_time(elapsed_s: float, speed_ramp_time_s: float) -> float:
+    elapsed = max(float(elapsed_s), 0.0)
+    ramp = float(speed_ramp_time_s)
+
+    if ramp <= 0.0:
+        return elapsed
+
+    if elapsed >= ramp:
+        return elapsed - 0.5 * ramp
+
+    u = elapsed / ramp
+    return ramp * (u ** 3 - 0.5 * u ** 4)
+
+
 class TrajectoryPlannerNode(Node):
     def __init__(self) -> None:
         super().__init__("trajectory_planner_node")
@@ -60,6 +74,7 @@ class TrajectoryPlannerNode(Node):
         self.declare_parameter("planner.base_height_ned", -1.5)
         self.declare_parameter("planner.tilt_angle_deg", 20.0)
         self.declare_parameter("planner.yaw_mode", "track_velocity")
+        self.declare_parameter("planner.speed_ramp_time_s", 2.0)
 
         self.enabled = False
         self.start_time_s = 0.0
@@ -104,6 +119,7 @@ class TrajectoryPlannerNode(Node):
             float(self.get_parameter("planner.tilt_angle_deg").value)
         )
         self.yaw_mode = str(self.get_parameter("planner.yaw_mode").value)
+        self.speed_ramp_time_s = float(self.get_parameter("planner.speed_ramp_time_s").value)
         self.trajectory_generator: Callable = get_trajectory_generator(self.trajectory_type)
 
         self.publisher_ = self.create_publisher(ReferenceTrajectory, "reference/trajectory", 10)
@@ -212,7 +228,13 @@ class TrajectoryPlannerNode(Node):
         now_s = self.get_clock().now().nanoseconds / 1.0e9
         elapsed_s = now_s - self.start_time_s
 
-        sample_times_s = [elapsed_s + index * self.horizon_dt for index in range(self.steps + 1)]
+        sample_times_s = [
+            _reparameterized_path_time(
+                elapsed_s + index * self.horizon_dt,
+                self.speed_ramp_time_s,
+            )
+            for index in range(self.steps + 1)
+        ]
 
         positions = []
         velocities = []

@@ -178,6 +178,7 @@ Supported `planner.trajectory_type` values:
 Main parameters:
 
 - `planner.radius`, `planner.speed`: used by `circle` and `tilted_circle`
+- `planner.speed_ramp_time_s`: fixed-duration speed ramp after `planner/start`
 - `planner.period_s`, `planner.lissajous_x_amplitude_m`, `planner.lissajous_y_amplitude_m`: used by `figure_eight` and `tilted_figure_eight`
 - `planner.base_height_ned`: height for horizontal trajectories
 - `planner.tilt_angle_deg`: tilt angle in degrees for tilted trajectories
@@ -187,6 +188,7 @@ Notes:
 
 - `tilt_angle_deg` is configured in degrees and converted to radians internally.
 - On `planner/start`, the planner anchors the trajectory to the current vehicle position.
+- After `planner/start`, the planner stays on the same geometric path but ramps path speed from zero to nominal over `planner.speed_ramp_time_s`.
 - With `planner.yaw_mode: fixed`, the planner locks the current yaw at `planner/start`.
 - `figure_eight` variants keep the old name for compatibility, but generate Lissajous references.
 
