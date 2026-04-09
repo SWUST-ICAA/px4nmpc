@@ -1,6 +1,7 @@
 # px4nmpc
 ![Group](https://img.shields.io/badge/Group-SWUST--ICAA-success)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
+[![Solver](https://img.shields.io/badge/Solver-ACADOS-blue)](https://github.com/acados/acados)
 
 `px4nmpc` is a lightweight ROS 2 NMPC controller for PX4 quadrotors.
 It uses CasADi + ACADOS for offline solver generation and runs as a pure C++ ROS 2 node at runtime.
@@ -10,14 +11,15 @@ The current implementation targets a standard Quad-X airframe with 4 motors and 
 # Features
 
 - Nonlinear MPC for PX4 multicopters
+
 - ACADOS + CasADi offline code generation
+
 - Pure C++ ROS 2 runtime node
-- Direct motor control output through `ActuatorMotors`
+
 - Internal optimization in physical motor thrust, final output mapped to `0~1` throttle
-- Built-in offboard flight state machine
+
 - Hover when no trajectory is available
-- Track an `N+1` low-level reference horizon from `px4nmpc::msg::ReferenceTrajectory`
-- Shift warm start using the previous optimal motor-thrust sequence
+
 - Built-in Python planner with `circle`, `figure_eight`, `tilted_circle`, and `tilted_figure_eight`
 
 # Install
@@ -62,7 +64,7 @@ export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$HOME/acados/lib
 export ACADOS_SOURCE_DIR=$HOME/acados
 ```
 
-You can add the two `export` lines above to your `.bashrc` or `.zshrc`.
+You can add the two `export` lines above to your `.bashrc`.
 
 # Clone + Build
 
@@ -85,7 +87,9 @@ python3 scripts/generate_solver.py
 Important:
 
 - Re-run `python3 scripts/generate_solver.py` whenever you change parameters that are used in `scripts/quad_x_model.py`
+
 - This mainly includes `controller.steps`, `controller.prediction_horizon_s`, `vehicle.mass_kg`, `vehicle.gravity`, `vehicle.arm_length_m`, `vehicle.inertia.*`, `vehicle.yaw_moment_coeff`, `motors.max_total_thrust_n`, and any other model, constraint, or solver-setting parameters used in the Python model file
+
 - Runtime-only parameters such as `controller.rate_hz`, `mission.*`, and `motors.thrust_model_factor` do not require ACADOS C code regeneration
 
 ## 3. Build the ROS 2 workspace
@@ -171,31 +175,23 @@ Supported `planner.trajectory_type` values:
 - `tilted_circle`
 - `tilted_figure_eight`
 
-Key planner parameters:
+Main parameters:
 
-- `planner.radius`: circle radius in meters, used by `circle` and `tilted_circle`
-- `planner.speed`: circle speed in m/s, used by `circle` and `tilted_circle`
-- `planner.period_s`: Lissajous period in seconds, used by `figure_eight` and `tilted_figure_eight`
-- `planner.lissajous_x_amplitude_m`: Lissajous x amplitude in meters
-- `planner.lissajous_y_amplitude_m`: Lissajous y amplitude in meters
-- `planner.base_height_ned`: fallback altitude for horizontal trajectories before runtime start alignment
-- `planner.tilt_angle_deg`: tilt angle in degrees used by `tilted_circle` and `tilted_figure_eight`
+- `planner.radius`, `planner.speed`: used by `circle` and `tilted_circle`
+- `planner.period_s`, `planner.lissajous_x_amplitude_m`, `planner.lissajous_y_amplitude_m`: used by `figure_eight` and `tilted_figure_eight`
+- `planner.base_height_ned`: height for horizontal trajectories
+- `planner.tilt_angle_deg`: tilt angle in degrees for tilted trajectories
 - `planner.yaw_mode`: `track_velocity` or `fixed`
 
-The configuration layer uses degrees for `planner.tilt_angle_deg`. The planner converts this to radians internally before calling the trajectory math helpers.
-When `planner/start` is received, the planner initializes the active trajectory start from the current vehicle position instead of using a fixed `center_ned` parameter.
-When `planner.yaw_mode: fixed`, the planner also locks the current vehicle yaw at the `planner/start` instant and keeps that yaw for the full published horizon.
-The `figure_eight` trajectory names are kept for compatibility, but they now generate Lissajous references. Circle trajectories remain constant-speed. Lissajous trajectories use `period_s` instead of `speed`.
+Notes:
+
+- `tilt_angle_deg` is configured in degrees and converted to radians internally.
+- On `planner/start`, the planner anchors the trajectory to the current vehicle position.
+- With `planner.yaw_mode: fixed`, the planner locks the current yaw at `planner/start`.
+- `figure_eight` variants keep the old name for compatibility, but generate Lissajous references.
 
 The planner publish rate is intentionally lower than the controller rate.
 
-## 5. SITL operator checklist
-
-1. Confirm the vehicle reaches takeoff hover.
-2. Confirm `planner/start` is published once after takeoff.
-3. Confirm `reference/trajectory` is being published continuously.
-4. Confirm the controller enters tracking.
-5. Confirm timeout returns the vehicle to hover.
 
 # Topics
 
@@ -235,7 +231,6 @@ Important groups:
 
 - The controller currently targets Quad-X only
 - The controller keeps the existing PX4 `/fmu/in/*` direct interface and `NED/FRD` convention
-- The planner publishes a full-state low-level horizon instead of a single setpoint
 - The runtime node uses physical motor thrust internally and only performs throttle normalization at the final actuator output
 - The current setup is verified in simulation first, and is structured for later migration to real hardware and multi-vehicle use
 
